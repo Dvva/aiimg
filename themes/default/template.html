@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+:root {
+  --accent: {{accent}};
+  --font-cjk: "{{font_cjk}}";
+  --font-latin: "{{font_latin}}";
+  --font-mono: "{{font_mono}}";
+  --page-bg: {{page_bg}};
+}
+{{css}}
+</style>
+</head>
+<body>
+<div class="page" style="width: {{width}}px; padding: {{pad_top}}px {{pad_x}}px {{pad_bottom}}px;">
+  {{logo_html}}
+  <main class="content">{{content}}</main>
+  {{footer_html}}
+</div>
+<script src="{{mermaid_js}}"></script>
+<script>
+/* mermaid 异步渲染，渲染完把页面高度写进 title（备用） */
+(function () {
+  function done() {
+    document.title = String(Math.ceil(document.body.scrollHeight));
+  }
+  if (window.mermaid) {
+    try {
+      mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
+      mermaid.run().then(done).catch(done);
+    } catch (e) { done(); }
+  } else { done(); }
+})();
+</script>
+</body>
+</html>

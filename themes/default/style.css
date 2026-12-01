@@ -1,0 +1,143 @@
+/* ============================================================
+   主题 default 样式：白底长图（仿 AI App 分享图）
+   变量由工具注入：--accent / --page-bg / --font-* 等
+   ============================================================ */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body {
+  background: var(--page-bg, #FFFFFF);
+}
+
+body { display: flex; justify-content: center; }
+
+.page {
+  background: var(--page-bg, #FFFFFF);
+  font-family: var(--font-cjk), var(--font-latin), "Microsoft YaHei", sans-serif;
+  color: #1F2937;
+}
+
+/* ---------- 品牌 logo：只放图片，高度固定、宽度自适应 ---------- */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 72px;
+}
+
+.brand .logo {
+  display: block;
+  height: 84px;
+  width: auto;
+  max-width: 100%;
+  flex: none;
+}
+
+.brand .name {
+  font-size: 56px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 1px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ---------- 正文（Markdown 排版） ---------- */
+.content h1, .content h2, .content h3 { color: #111827; line-height: 1.4; }
+.content h1 { font-size: 42px; margin: 0 0 24px; }
+.content h2 { font-size: 36px; margin: 0 0 22px; }
+.content h3 { font-size: 32px; margin: 26px 0 14px; }
+
+.content p { font-size: 30px; line-height: 1.8; margin: 0 0 22px; color: #374151; }
+
+.content ul, .content ol { font-size: 30px; line-height: 1.8; margin: 0 0 22px; padding-left: 44px; color: #374151; }
+.content li { margin-bottom: 10px; }
+
+.content strong { font-weight: 700; color: #111827; }
+
+.content a { color: #2563EB; text-decoration: none; word-break: break-all; }
+
+.content code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: #F3F4F6;
+  border-radius: 8px;
+  padding: 2px 8px;
+}
+
+.content pre {
+  background: #F7F8FA;
+  border: 1px solid #E5E7EB;
+  border-radius: 16px;
+  padding: 24px 28px;
+  margin: 0 0 24px;
+  overflow: hidden;
+}
+
+.content pre code {
+  background: none;
+  padding: 0;
+  font-size: 24px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  color: #1F2937;
+}
+
+/* ---------- 图片 ---------- */
+.content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  margin: 8px 0 20px;
+}
+
+/* ---------- mermaid 图 ---------- */
+.content .mermaid {
+  margin: 0 0 24px;
+  text-align: center;
+}
+
+.content .mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.content blockquote {
+  border-left: 6px solid var(--accent);
+  background: #F7F8FA;
+  border-radius: 0 12px 12px 0;
+  padding: 18px 26px;
+  margin: 0 0 24px;
+}
+
+.content blockquote p { margin: 0; color: #374151; }
+
+.content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 26px;
+  margin: 0 0 26px;
+}
+
+.content th, .content td {
+  border: 1px solid #E5E7EB;
+  padding: 14px 18px;
+  text-align: left;
+}
+
+.content th { background: #F3F4F6; font-weight: 700; color: #111827; }
+
+/* ---------- 底部信息条：分割线 + 时间 / 文案 ---------- */
+.footer { margin-top: 56px; }
+
+.footer .divider { border-top: 1px solid #E5E7EB; }
+
+.footer .meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 24px;
+  font-size: 22px;
+  color: #9CA3AF;
+}

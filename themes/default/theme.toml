@@ -1,0 +1,36 @@
+# ============================================================
+# 主题 default：白底长图（仿 AI App 分享图）
+# 主题只放样式参数；配置组（logo / 文案 / 配色）在 config.toml
+# ============================================================
+
+[template]
+# 页面模板文件
+html = "template.html"
+# 样式文件
+css  = "style.css"
+
+[layout]
+# 页面逻辑宽度（可被 config.toml [general].width 覆盖）
+width          = 1080
+# 左右留白
+padding_x      = 72
+# 顶部留白
+padding_top    = 72
+# 底部留白
+padding_bottom = 56
+# 页面背景色
+bg             = "#FFFFFF"
+
+[footer]
+# 是否显示底部信息条（分割线 + 左右文字）
+divider = true
+# 左下文字模板，支持 {datetime} {date} {time} {brand}
+left    = "{datetime}"
+# 右下文字模板；留空 = 用配置组的 tagline
+right   = "{tagline}"
+
+[font]
+# 主题级字体覆盖（留空 = 用 config.toml [fonts]）
+cjk   = ""
+latin = ""
+mono  = ""

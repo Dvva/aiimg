@@ -25,7 +25,17 @@
 pip install pillow mistune
 ```
 
-把 `aiimg.py` 放到任意位置，创建配置目录（Windows：`C:\Users\<你>\.config\aiimg\`），放入 `config.toml` 和 `themes/`。
+仓库自带 `config.toml` 和 `themes/`（含 logo 和 mermaid），复制到配置目录即可：
+
+```bash
+mkdir -p ~/.config/aiimg
+cp -r config.toml themes ~/.config/aiimg/
+```
+
+Windows 配置目录是 `C:\Users\<你>\.config\aiimg\`。
+
+> 图片大小全部交给 CSS（固定高度 + 宽度自适应），程序不会修改图片尺寸。
+> logo 右侧是否叠加品牌名由配置项 `logo_text` 控制（默认 `true`，用带文字的整图 logo 时设为 `false`）。
 
 ## 用法
 

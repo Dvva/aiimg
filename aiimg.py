@@ -155,18 +155,6 @@ def resolve_logo_path(spec):
     return None
 
 
-def svg_size(path):
-    """读 SVG viewBox 宽高（用于判断图标/整图）"""
-    text = path.read_text(encoding="utf-8")
-    m = re.search(
-        r'viewBox="\s*([\d.\-]+)[\s,]+([\d.\-]+)[\s,]+([\d.\-]+)[\s,]+([\d.\-]+)\s*"',
-        text,
-    )
-    if m:
-        return float(m.group(3)), float(m.group(4))
-    return None
-
-
 def svg_to_data_uri(svg_path, color):
     """单色 SVG 染色后转 data URI；本身带填充色的 SVG 原样保留"""
     text = svg_path.read_text(encoding="utf-8")
@@ -184,35 +172,25 @@ def file_to_data_uri(path):
     return f"data:{mime};base64,{b64}"
 
 
-def make_logo_html(spec, accent, label):
+def make_logo_html(spec, accent, label, show_label=True):
     """
     logo → <div class="brand">。
-    宽高比 > 1.6 视为「带文字的整图 logo」，不再叠加文字；
-    否则视为图标，右侧叠加品牌名。
+    图片本身不改尺寸，显示大小完全交给 CSS（固定高度、宽度自适应）。
+    show_label 控制是否在图片右侧叠加品牌名（带文字的整图 logo 设为 false）。
     """
     path = resolve_logo_path(spec)
     if not path:
         return ""
 
-    size = None
     if path.suffix.lower() == ".svg":
         uri = svg_to_data_uri(path, accent)
-        size = svg_size(path)
     else:
         uri = file_to_data_uri(path)
-        try:
-            from PIL import Image
 
-            with Image.open(path) as im:
-                size = im.size
-        except Exception:
-            size = None
-
-    is_wordmark = bool(size and size[1] and size[0] / size[1] > 1.6)
     img = f'<img class="logo" src="{uri}" alt="">'
-    if is_wordmark or not label:
-        return f'<div class="brand">{img}</div>'
-    return f'<div class="brand">{img}<span class="name">{html.escape(label)}</span></div>'
+    if show_label and label:
+        return f'<div class="brand">{img}<span class="name">{html.escape(label)}</span></div>'
+    return f'<div class="brand">{img}</div>'
 
 
 def convert_mermaid_blocks(html_text):
@@ -298,7 +276,12 @@ def build_html(cfg, theme, profile, content_html, now, width, theme_name, base_d
     face_css += extra
 
     content_html = convert_local_images(content_html, base_dir)
-    logo_html = make_logo_html(profile.get("logo") or "", accent, label)
+    logo_html = make_logo_html(
+        profile.get("logo") or "",
+        accent,
+        label,
+        show_label=profile.get("logo_text", True),
+    )
 
     layout = theme.get("layout", {})
     pad_x = layout.get("padding_x", 72)

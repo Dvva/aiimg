@@ -1,0 +1,121 @@
+# ============================================================
+# aiimg 主配置
+# 位置：C:\Users\12138\.config\aiimg\config.toml
+# 优先级：命令行参数 > 环境变量 > 本文件
+# 每项上面就是说明，不需要另外的文档
+# ============================================================
+
+[general]
+# 默认主题：themes/<name>/
+theme = "default"
+# 默认配置组（见文件末尾 [profiles.*]）
+profile = "deepseek"
+# 截图倍率：2 = 2x 超采样，文字最清晰（1~3）
+dpr = 2
+# 页面逻辑宽度（px），输出物理宽度 = width * dpr
+width = 1080
+
+[output]
+# 输出目录；留空 = 当前工作目录
+dir = ""
+# 文件名模板，可用占位符：{brand} {date} {time} {timestamp}
+filename = "AI回答_{brand}_{date}_{time}.png"
+
+[fonts]
+# 中文字体：系统字体名，或字体文件路径（.ttf/.otf）
+cjk = "Noto Sans SC"
+# 英文字体
+latin = "Segoe UI"
+# 等宽字体（代码块）
+mono = "Cascadia Code"
+
+[clipboard]
+# 剪贴板命令；留空自动探测（Windows 用 tkinter，Termux 用 termux-clipboard-get）
+command = ""
+
+# ============================================================
+# 配置组（profile）
+# 切换方式：-p <名字或别名>，例如 -p ds / -p gpt / -p comment
+# theme = "current" 表示沿用当前主题；也可以写其他主题名
+# logo = themes/logo/ 下的图片文件名（图标或带文字的整图都行），留空 = 不显示
+# ============================================================
+
+[profiles.deepseek]
+# 显示名：用于标题和文件名
+label   = "DeepSeek"
+# 别名：-p ds 也能选中
+alias   = ["ds", "dpsk"]
+# logo 图片文件名（放在 themes/logo/）
+logo    = "deepseek.svg"
+# 是否在 logo 右侧叠加品牌名；用带文字的整图 logo 时设为 false
+logo_text = true
+# 主题：current = 当前主题
+theme   = "current"
+# 品牌主色
+accent  = "#4D6BFE"
+# 底部右侧文案；{brand} 会替换成 label，留空 = 不显示
+tagline = "由 {brand} 生成"
+# 中文字体覆盖；留空 = 用 [fonts].cjk
+font_cjk   = ""
+# 英文字体覆盖；留空 = 用 [fonts].latin
+font_latin = ""
+
+[profiles.chatgpt]
+label   = "ChatGPT"
+alias   = ["gpt", "g"]
+logo    = "openai.svg"
+theme   = "current"
+accent  = "#10A37F"
+tagline = "由 {brand} 生成"
+
+[profiles.claude]
+label   = "Claude"
+alias   = ["c"]
+logo    = "claude.svg"
+theme   = "current"
+accent  = "#D97757"
+tagline = "由 {brand} 生成"
+
+[profiles.gemini]
+label   = "Gemini"
+alias   = ["gem"]
+logo    = "googlegemini.svg"
+theme   = "current"
+accent  = "#4285F4"
+tagline = "由 {brand} 生成"
+
+[profiles.comment]
+# 评论区：不要 logo，只要底部说明
+label   = "评论区"
+alias   = ["cm"]
+logo    = ""
+theme   = "current"
+accent  = "#6B7280"
+tagline = "来自评论区"
+
+[profiles.tweet]
+# 推文：纯内容
+label   = "推文"
+alias   = ["tw"]
+logo    = ""
+theme   = "current"
+accent  = "#1DA1F2"
+tagline = ""
+
+[profiles.blog]
+# 博客
+label   = "博客"
+alias   = ["b"]
+logo    = ""
+theme   = "current"
+accent  = "#8B5CF6"
+tagline = ""
+
+[profiles.qa]
+# 问答
+label   = "问答"
+alias   = ["q"]
+logo    = ""
+theme   = "current"
+accent  = "#10B981"
+tagline = ""
