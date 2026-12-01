@@ -52,6 +52,8 @@ BROWSER_PATHS = [
     "/usr/bin/chromium-browser",
     "/usr/bin/google-chrome",
     "/usr/bin/google-chrome-stable",
+    "/data/data/com.termux/files/usr/bin/chromium-browser",
+    "/data/data/com.termux/files/usr/bin/headless_shell",
 ]
 
 
@@ -392,7 +394,15 @@ def find_browser():
     for b in BROWSER_PATHS:
         if Path(b).exists():
             return b
-    for name in ("google-chrome", "chromium", "chrome", "msedge", "microsoft-edge"):
+    for name in (
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "chrome",
+        "headless_shell",
+        "msedge",
+        "microsoft-edge",
+    ):
         p = shutil.which(name)
         if p:
             return p
@@ -607,7 +617,7 @@ def screenshot(html_path, out_png, width, dpr, height):
         except Exception:
             pass
 
-        for _ in range(100):  # 最多等 10 秒
+        for _ in range(300):  # 最多等 30 秒（手机端截图较慢）
             if out_png.exists() and out_png.stat().st_size > 0:
                 shutil.rmtree(profile_dir, ignore_errors=True)
                 return
@@ -761,7 +771,7 @@ def main():
     png_tmp = tmp_dir / "out.png"
 
     # 给足高度截图再裁剪：内容接近底部时加大高度重截
-    height = 8000
+    height = 4000
     w = h = 0
     bbox = None
     for _ in range(3):
