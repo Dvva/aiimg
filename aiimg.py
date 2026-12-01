@@ -62,6 +62,267 @@ class _Safe(dict):
         return "{" + key + "}"
 
 
+# ============================================================
+# 首次运行自动生成的默认配置（没有配置文件时使用）
+# ============================================================
+
+DEFAULT_CONFIG = """# ============================================================
+# aiimg 主配置
+# 优先级：命令行参数 > 环境变量 > 本文件
+# 每项上面就是说明，不需要另外的文档
+# ============================================================
+
+[general]
+# 默认主题：themes/<name>/
+theme = "default"
+# 默认配置组（见文件末尾 [profiles.*]）
+profile = "deepseek"
+# 截图倍率：2 = 2x 超采样，文字最清晰（1~3）
+dpr = 2
+# 页面逻辑宽度（px），输出物理宽度 = width * dpr
+width = 1080
+
+[output]
+# 输出目录；留空 = 当前工作目录
+dir = ""
+# 文件名模板，可用占位符：{brand} {date} {time} {timestamp}
+filename = "AI回答_{brand}_{date}_{time}.png"
+
+[fonts]
+# 中文字体：系统字体名，或字体文件路径（.ttf/.otf）
+cjk = "Noto Sans SC"
+# 英文字体
+latin = "Segoe UI"
+# 等宽字体（代码块）
+mono = "Cascadia Code"
+
+[clipboard]
+# 剪贴板命令；留空自动探测（Windows 用 tkinter，Termux 用 termux-clipboard-get）
+command = ""
+
+# ============================================================
+# 配置组（profile）
+# 切换方式：-p <名字或别名>，例如 -p ds / -p gpt / -p comment
+# theme = "current" 表示沿用当前主题；也可以写其他主题名
+# logo = themes/logo/ 下的图片文件名，留空 = 不显示
+# ============================================================
+
+[profiles.deepseek]
+label   = "DeepSeek"
+alias   = ["ds", "dpsk"]
+logo    = "deepseek.svg"
+theme   = "current"
+accent  = "#4D6BFE"
+tagline = "由 {brand} 生成"
+
+[profiles.chatgpt]
+label   = "ChatGPT"
+alias   = ["gpt", "g"]
+logo    = "openai.svg"
+theme   = "current"
+accent  = "#10A37F"
+tagline = "由 {brand} 生成"
+
+[profiles.claude]
+label   = "Claude"
+alias   = ["c"]
+logo    = "claude.svg"
+theme   = "current"
+accent  = "#D97757"
+tagline = "由 {brand} 生成"
+
+[profiles.gemini]
+label   = "Gemini"
+alias   = ["gem"]
+logo    = "googlegemini.svg"
+theme   = "current"
+accent  = "#4285F4"
+tagline = "由 {brand} 生成"
+
+[profiles.comment]
+label   = "评论区"
+alias   = ["cm"]
+logo    = ""
+theme   = "current"
+accent  = "#6B7280"
+tagline = "来自评论区"
+
+[profiles.tweet]
+label   = "推文"
+alias   = ["tw"]
+logo    = ""
+theme   = "current"
+accent  = "#1DA1F2"
+tagline = ""
+
+[profiles.blog]
+label   = "博客"
+alias   = ["b"]
+logo    = ""
+theme   = "current"
+accent  = "#8B5CF6"
+tagline = ""
+
+[profiles.qa]
+label   = "问答"
+alias   = ["q"]
+logo    = ""
+theme   = "current"
+accent  = "#10B981"
+tagline = ""
+"""
+
+DEFAULT_THEME = """# ============================================================
+# 主题 default：白底长图（仿 AI App 分享图）
+# 主题只放样式参数；配置组（logo / 文案 / 配色）在 config.toml
+# ============================================================
+
+[template]
+html = "template.html"
+css  = "style.css"
+
+[layout]
+width          = 1080
+padding_x      = 72
+padding_top    = 72
+padding_bottom = 56
+bg             = "#FFFFFF"
+
+[footer]
+divider = true
+left    = "{datetime}"
+right   = "{tagline}"
+
+[font]
+cjk   = ""
+latin = ""
+mono  = ""
+"""
+
+DEFAULT_TEMPLATE = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<style>
+:root {
+  --accent: {{accent}};
+  --font-cjk: "{{font_cjk}}";
+  --font-latin: "{{font_latin}}";
+  --font-mono: "{{font_mono}}";
+  --page-bg: {{page_bg}};
+}
+{{css}}
+</style>
+</head>
+<body>
+<div class="page" style="width: {{width}}px; padding: {{pad_top}}px {{pad_x}}px {{pad_bottom}}px;">
+
+  <!-- 品牌区：结构固定，工具只填 logo_url / brand_name；空值由 CSS 隐藏 -->
+  <div class="brand">
+    <img class="logo" src="{{logo_url}}" alt="">
+    <span class="name">{{brand_name}}</span>
+  </div>
+
+  <main class="content">{{content}}</main>
+
+  <!-- 底部信息条：结构固定，工具只填 left / right / divider 样式 -->
+  <div class="footer">
+    <div class="divider" style="{{footer_divider_style}}"></div>
+    <div class="meta">
+      <span class="left">{{footer_left}}</span>
+      <span class="right">{{footer_right}}</span>
+    </div>
+  </div>
+
+</div>
+<script src="{{mermaid_js}}"></script>
+<script>
+(function () {
+  function done() { document.title = String(Math.ceil(document.body.scrollHeight)); }
+  if (window.mermaid) {
+    try {
+      mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
+      mermaid.run().then(done).catch(done);
+    } catch (e) { done(); }
+  } else { done(); }
+})();
+</script>
+</body>
+</html>
+"""
+
+DEFAULT_CSS = """/* 主题 default：白底长图（仿 AI App 分享图） */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: var(--page-bg, #FFFFFF); }
+body { display: flex; justify-content: center; }
+.page {
+  background: var(--page-bg, #FFFFFF);
+  font-family: var(--font-cjk), var(--font-latin), "Microsoft YaHei", sans-serif;
+  color: #1F2937;
+}
+
+/* 品牌 logo：只放图片，高度固定、宽度自适应 */
+.brand { display: flex; align-items: center; gap: 20px; margin-bottom: 72px; }
+.brand .logo { display: block; height: 84px; width: auto; max-width: 100%; flex: none; }
+.brand .logo[src=""] { display: none; }
+.brand:has(.logo[src=""]):has(.name:empty) { display: none; }
+.brand .name {
+  font-size: 56px; font-weight: 700; color: var(--accent);
+  letter-spacing: 1px; line-height: 1; white-space: nowrap;
+}
+
+/* 正文 */
+.content h1, .content h2, .content h3 { color: #111827; line-height: 1.4; }
+.content h1 { font-size: 42px; margin: 0 0 24px; }
+.content h2 { font-size: 36px; margin: 0 0 22px; }
+.content h3 { font-size: 32px; margin: 26px 0 14px; }
+.content p { font-size: 30px; line-height: 1.8; margin: 0 0 22px; color: #374151; }
+.content ul, .content ol { font-size: 30px; line-height: 1.8; margin: 0 0 22px; padding-left: 44px; color: #374151; }
+.content li { margin-bottom: 10px; }
+.content strong { font-weight: 700; color: #111827; }
+.content a { color: #2563EB; text-decoration: none; word-break: break-all; }
+.content code { font-family: var(--font-mono); font-size: 0.9em; background: #F3F4F6; border-radius: 8px; padding: 2px 8px; }
+.content pre { background: #F7F8FA; border: 1px solid #E5E7EB; border-radius: 16px; padding: 24px 28px; margin: 0 0 24px; overflow: hidden; }
+.content pre code { background: none; padding: 0; font-size: 24px; line-height: 1.7; white-space: pre-wrap; color: #1F2937; }
+.content img { display: block; max-width: 100%; height: auto; border-radius: 12px; margin: 8px 0 20px; }
+.content .mermaid { margin: 0 0 24px; text-align: center; }
+.content .mermaid svg { max-width: 100%; height: auto; }
+.content blockquote { border-left: 6px solid var(--accent); background: #F7F8FA; border-radius: 0 12px 12px 0; padding: 18px 26px; margin: 0 0 24px; }
+.content blockquote p { margin: 0; color: #374151; }
+.content table { width: 100%; border-collapse: collapse; font-size: 26px; margin: 0 0 26px; }
+.content th, .content td { border: 1px solid #E5E7EB; padding: 14px 18px; text-align: left; }
+.content th { background: #F3F4F6; font-weight: 700; color: #111827; }
+
+/* 底部信息条 */
+.footer { margin-top: 56px; }
+.footer .divider { border-top: 1px solid #E5E7EB; }
+.footer .meta { display: flex; justify-content: space-between; align-items: center; padding-top: 24px; font-size: 22px; color: #9CA3AF; }
+"""
+
+DEFAULT_LOGO = """<svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>DeepSeek</title><path d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"/></svg>
+"""
+
+
+def _ensure_config():
+    """配置不存在时，在配置目录生成一份默认配置（首次运行体验）"""
+    cfg_path = CONFIG_DIR / "config.toml"
+    if cfg_path.exists():
+        return
+    theme_dir = CONFIG_DIR / "themes" / "default"
+    logo_dir = CONFIG_DIR / "themes" / "logo"
+    theme_dir.mkdir(parents=True, exist_ok=True)
+    logo_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(DEFAULT_CONFIG, encoding="utf-8")
+    (theme_dir / "theme.toml").write_text(DEFAULT_THEME, encoding="utf-8")
+    (theme_dir / "template.html").write_text(DEFAULT_TEMPLATE, encoding="utf-8")
+    (theme_dir / "style.css").write_text(DEFAULT_CSS, encoding="utf-8")
+    (logo_dir / "deepseek.svg").write_text(DEFAULT_LOGO, encoding="utf-8")
+    print(f"已生成默认配置：{CONFIG_DIR}")
+    print("  提示：Mermaid 渲染需要 themes/vendor/mermaid.min.js（可选）")
+
+
 def load_toml(path):
     with open(path, "rb") as f:
         return tomllib.load(f)
@@ -172,25 +433,14 @@ def file_to_data_uri(path):
     return f"data:{mime};base64,{b64}"
 
 
-def make_logo_html(spec, accent, label, show_label=True):
-    """
-    logo → <div class="brand">。
-    图片本身不改尺寸，显示大小完全交给 CSS（固定高度、宽度自适应）。
-    show_label 控制是否在图片右侧叠加品牌名（带文字的整图 logo 设为 false）。
-    """
+def logo_to_uri(spec, accent):
+    """logo 图片 → data URI；找不到返回空字符串（空值由模板 CSS 隐藏）"""
     path = resolve_logo_path(spec)
     if not path:
         return ""
-
     if path.suffix.lower() == ".svg":
-        uri = svg_to_data_uri(path, accent)
-    else:
-        uri = file_to_data_uri(path)
-
-    img = f'<img class="logo" src="{uri}" alt="">'
-    if show_label and label:
-        return f'<div class="brand">{img}<span class="name">{html.escape(label)}</span></div>'
-    return f'<div class="brand">{img}</div>'
+        return svg_to_data_uri(path, accent)
+    return file_to_data_uri(path)
 
 
 def convert_mermaid_blocks(html_text):
@@ -276,12 +526,8 @@ def build_html(cfg, theme, profile, content_html, now, width, theme_name, base_d
     face_css += extra
 
     content_html = convert_local_images(content_html, base_dir)
-    logo_html = make_logo_html(
-        profile.get("logo") or "",
-        accent,
-        label,
-        show_label=profile.get("logo_text", True),
-    )
+    logo_url = logo_to_uri(profile.get("logo") or "", accent)
+    brand_name = html.escape(label) if label else ""
 
     layout = theme.get("layout", {})
     pad_x = layout.get("padding_x", 72)
@@ -298,18 +544,12 @@ def build_html(cfg, theme, profile, content_html, now, width, theme_name, base_d
         "title": label or "AI回答",
     }
 
-    # 底部信息条
+    # 底部：模板里结构固定，这里只准备 left / right / divider 的值
     footer_cfg = theme.get("footer", {})
-    footer_html = ""
-    if footer_cfg.get("divider", True):
-        values["tagline"] = fmt_template(str(profile.get("tagline") or ""), values)
-        left = fmt_template(str(footer_cfg.get("left") or ""), values)
-        right = fmt_template(str(footer_cfg.get("right") or "{tagline}"), values)
-        footer_html = (
-            '<div class="footer"><div class="divider"></div>'
-            f'<div class="meta"><span class="left">{left}</span>'
-            f'<span class="right">{right}</span></div></div>'
-        )
+    values["tagline"] = fmt_template(str(profile.get("tagline") or ""), values)
+    footer_left = fmt_template(str(footer_cfg.get("left") or ""), values)
+    footer_right = fmt_template(str(footer_cfg.get("right") or "{tagline}"), values)
+    divider_style = "" if footer_cfg.get("divider", True) else "display:none"
 
     # 本地 mermaid 脚本
     vendor = CONFIG_DIR / "themes" / "vendor" / "mermaid.min.js"
@@ -327,9 +567,12 @@ def build_html(cfg, theme, profile, content_html, now, width, theme_name, base_d
     html_text = html_text.replace("{{pad_x}}", str(pad_x))
     html_text = html_text.replace("{{pad_top}}", str(pad_top))
     html_text = html_text.replace("{{pad_bottom}}", str(pad_bottom))
-    html_text = html_text.replace("{{logo_html}}", logo_html)
+    html_text = html_text.replace("{{logo_url}}", logo_url)
+    html_text = html_text.replace("{{brand_name}}", brand_name)
+    html_text = html_text.replace("{{footer_left}}", footer_left)
+    html_text = html_text.replace("{{footer_right}}", footer_right)
+    html_text = html_text.replace("{{footer_divider_style}}", divider_style)
     html_text = html_text.replace("{{mermaid_js}}", mermaid_js)
-    html_text = html_text.replace("{{footer_html}}", footer_html)
     html_text = html_text.replace("{{content}}", content_html)  # 最后替换，避免内容被误处理
     return html_text
 
@@ -456,6 +699,7 @@ def main():
     parser.add_argument("--list-themes", action="store_true", help="列出主题")
     args = parser.parse_args()
 
+    _ensure_config()
     cfg = load_config()
 
     if args.list_themes:

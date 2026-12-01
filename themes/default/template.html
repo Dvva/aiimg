@@ -17,17 +17,30 @@
 </head>
 <body>
 <div class="page" style="width: {{width}}px; padding: {{pad_top}}px {{pad_x}}px {{pad_bottom}}px;">
-  {{logo_html}}
+
+  <!-- 品牌区：结构固定，工具只填 logo_url / brand_name；空值由 CSS 隐藏 -->
+  <div class="brand">
+    <img class="logo" src="{{logo_url}}" alt="">
+    <span class="name">{{brand_name}}</span>
+  </div>
+
   <main class="content">{{content}}</main>
-  {{footer_html}}
+
+  <!-- 底部信息条：结构固定，工具只填 left / right / divider 样式 -->
+  <div class="footer">
+    <div class="divider" style="{{footer_divider_style}}"></div>
+    <div class="meta">
+      <span class="left">{{footer_left}}</span>
+      <span class="right">{{footer_right}}</span>
+    </div>
+  </div>
+
 </div>
 <script src="{{mermaid_js}}"></script>
 <script>
 /* mermaid 异步渲染，渲染完把页面高度写进 title（备用） */
 (function () {
-  function done() {
-    document.title = String(Math.ceil(document.body.scrollHeight));
-  }
+  function done() { document.title = String(Math.ceil(document.body.scrollHeight)); }
   if (window.mermaid) {
     try {
       mermaid.initialize({ startOnLoad: false, theme: 'neutral' });

@@ -33,6 +33,12 @@ body { display: flex; justify-content: center; }
   flex: none;
 }
 
+/* 没有 logo 图片时隐藏（模板里空值留空即可） */
+.brand .logo[src=""] { display: none; }
+
+/* logo 和品牌名都为空时，整个品牌区不占位置 */
+.brand:has(.logo[src=""]):has(.name:empty) { display: none; }
+
 .brand .name {
   font-size: 56px;
   font-weight: 700;
