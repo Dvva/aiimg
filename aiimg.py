@@ -677,6 +677,27 @@ def crop_png(png_path, bottom_margin):
     Image.open(png_path).convert("RGB").crop((0, 0, w, bottom)).save(png_path)
 
 
+def capture_page(html_path, png_tmp, width, dpr, max_phys=30000):
+    """按内容实际高度截图：内容贴底就加高重截，直到截全或到单张上限
+
+    max_phys 是物理像素高度上限（Chrome 实测 60000 也能出，但图太大手机打不开）
+    返回 (宽, 高, 包围盒, 是否已截全)
+    """
+    limit = max(4000, int(max_phys / dpr))  # 逻辑高度上限
+    height = 4000
+    w = h = 0
+    bbox = None
+    for _ in range(8):
+        screenshot(html_path, png_tmp, width, dpr, height)
+        w, h, bbox = page_bbox(png_tmp)
+        if not bbox or bbox[3] < h - 200:  # 底部留白 = 内容已截全
+            return w, h, bbox, True
+        if height >= limit:
+            return w, h, bbox, False
+        height = min(limit, int(height * 1.6))
+    return w, h, bbox, False
+
+
 def _name_values(profile, now):
     """文件名模板占位符取值：{brand} {date} {time} {timestamp} {title}"""
     brand = profile.get("label") or "AI"
@@ -693,33 +714,58 @@ def build_output_path(cfg, profile, now):
     """按文件名模板生成输出路径"""
     tpl = cfg.get("output", {}).get("filename") or "AI回答_{brand}_{date}_{time}.png"
     raw_dir = os.environ.get("AIIMG_OUT_DIR") or cfg.get("output", {}).get("dir") or "."
-    return Path(raw_dir) / fmt_template(tpl, _name_values(profile, now))
+    return Path(raw_dir).expanduser() / fmt_template(tpl, _name_values(profile, now))
 
 
-def save_clipboard_md(cfg, text, profile, now, out_path):
+def _unique_path(path):
+    """同名文件已存在时，追加 (2)(3)… 换个名字，避免覆盖"""
+    if not path.exists():
+        return path
+    for i in range(2, 100):
+        cand = path.with_name(f"{path.stem} ({i}){path.suffix}")
+        if not cand.exists():
+            return cand
+    return path
+
+
+def save_clipboard_md(cfg, text, profile, now, out_path, md_name=""):
     """从剪贴板读到内容时，把原始 Markdown 另存一份
 
     [clipboard] save_md = false 可关闭（默认开启）
     save_md_dir      保存目录；留空 = 跟着图片走
     save_md_filename 文件名模板，占位符同 [output] filename；留空 = 沿用图片名只换后缀
-    返回保存路径；未保存返回 None
+    md_name          命令行 -m 指定的文档名，优先级最高
+    写不进去不中断出图：先换文件名、再换到家目录，全失败只给警告
     """
     cb = cfg.get("clipboard", {})
     if not cb.get("save_md", True):
         return None
     raw_dir = (os.environ.get("AIIMG_MD_DIR") or cb.get("save_md_dir") or "").strip()
-    target_dir = Path(raw_dir) if raw_dir else Path(out_path).parent
-    tpl = (cb.get("save_md_filename") or "").strip()
-    if tpl:
-        name = fmt_template(tpl, _name_values(profile, now))
-    else:  # 默认跟着图片名走，只把后缀换成 .md
-        name = Path(out_path).with_suffix(".md").name
+    target_dir = Path(raw_dir).expanduser() if raw_dir else Path(out_path).parent
+    name = (md_name or "").strip()
+    if not name:
+        tpl = (cb.get("save_md_filename") or "").strip()
+        if tpl:
+            name = fmt_template(tpl, _name_values(profile, now))
+        else:  # 默认跟着图片名走，只把后缀换成 .md
+            name = Path(out_path).with_suffix(".md").name
     target = target_dir / name
-    if target.suffix.lower() != ".md":  # 模板忘写后缀时补上
+    if target.suffix.lower() != ".md":  # 没写后缀时补上
         target = target.with_suffix(".md")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text.rstrip() + "\n", encoding="utf-8")
-    return target
+    body = text.rstrip() + "\n"
+
+    last_err = None
+    for cand in (target, _unique_path(target), Path.home() / "aiimg" / target.name):
+        try:
+            cand.parent.mkdir(parents=True, exist_ok=True)
+            cand.write_text(body, encoding="utf-8")
+            if cand != target:
+                print(f"Markdown 原位置写不进去，已改存到：{cand}", file=sys.stderr)
+            return cand
+        except OSError as e:  # 目录只读 / 文件被占用等，换个位置重试
+            last_err = e
+    print(f"警告：Markdown 未保存（{last_err}），图片照常生成", file=sys.stderr)
+    return None
 
 
 def list_profiles(profiles):
@@ -756,6 +802,11 @@ def main():
     parser.add_argument("--theme", "-t", help="主题名")
     parser.add_argument("--logo", help="logo 图片名或路径，覆盖配置组")
     parser.add_argument("--out", "-o", help="输出文件路径")
+    parser.add_argument(
+        "--md-name",
+        "-m",
+        help="剪贴板内容存 Markdown 用的文件名（可含子目录），如 -m 对话A",
+    )
     parser.add_argument("--width", type=int, help="页面逻辑宽度（默认 1080）")
     parser.add_argument("--dpr", type=int, help="截图倍率 1-3（默认 2）")
     parser.add_argument("--list-profiles", action="store_true", help="列出配置组")
@@ -820,7 +871,7 @@ def main():
     # 剪贴板来源：先把原始 Markdown 存下来（截图失败也不丢内容）
     md_saved = None
     if from_clipboard:
-        md_saved = save_clipboard_md(cfg, text, profile, now, out)
+        md_saved = save_clipboard_md(cfg, text, profile, now, out, args.md_name or "")
 
     content_html = md_to_html(text)
     html_text = build_html(cfg, theme, profile, content_html, now, width, theme_name, base_dir)
@@ -830,24 +881,26 @@ def main():
     html_path.write_text(html_text, encoding="utf-8")
     png_tmp = tmp_dir / "out.png"
 
-    # 给足高度截图再裁剪：内容接近底部时加大高度重截
-    height = 4000
+    # 内容太长时自动降倍率，保证一张图完整（清晰度换完整）
+    dpr_eff = dpr
+    full = False
     w = h = 0
     bbox = None
-    for _ in range(3):
-        screenshot(html_path, png_tmp, width, dpr, height)
-        w, h, bbox = page_bbox(png_tmp)
-        if bbox and bbox[3] < h - 300:
+    while True:
+        w, h, bbox, full = capture_page(html_path, png_tmp, width, dpr_eff)
+        if full or dpr_eff <= 1:
             break
-        height = int(height * 1.4)
+        dpr_eff = 1 if dpr_eff <= 3 else dpr_eff - 2
+        print(f"内容极长，已自动降到 {dpr_eff}x 以保证完整出图", file=sys.stderr)
 
-    if bbox and bbox[3] >= h - 300:
+    if not full:
         print(
-            f"警告：内容过长（约 {bbox[3] // dpr}px），可能仍有截断，建议精简内容",
+            "警告：内容仍超出单张上限（约 30000px），底部可能被截断；"
+            "建议拆成几段分别生成",
             file=sys.stderr,
         )
 
-    crop_png(png_tmp, int(theme.get("layout", {}).get("padding_bottom", 56)) * dpr)
+    crop_png(png_tmp, int(theme.get("layout", {}).get("padding_bottom", 56)) * dpr_eff)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(png_tmp), str(out))
@@ -857,7 +910,7 @@ def main():
     print(f"已生成：{out.resolve()}  ({kb:.0f} KB)")
     if md_saved:
         print(f"已保存 Markdown：{md_saved.resolve()}")
-    print(f"来源：{src}｜配置组：{key}｜主题：{theme_name}｜宽度：{width}px @{dpr}x")
+    print(f"来源：{src}｜配置组：{key}｜主题：{theme_name}｜宽度：{width}px @{dpr_eff}x")
     return 0
 
 
