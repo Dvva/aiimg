@@ -101,18 +101,27 @@ mono = "Cascadia Code"
 [clipboard]
 # 剪贴板命令；留空自动探测（Windows 用 tkinter，Termux 用 termux-clipboard-get）
 command = ""
+# 从剪贴板读取内容时，是否顺带把原始 Markdown 存成 .md 文件（默认开启）
+save_md = true
+# .md 保存目录；留空 = 跟着图片走（图片输出目录）
+save_md_dir = ""
+# .md 文件名模板，占位符同 [output] filename；留空 = 沿用图片文件名，只把后缀换成 .md
+save_md_filename = ""
 
 # ============================================================
 # 配置组（profile）
 # 切换方式：-p <名字或别名>，例如 -p ds / -p gpt / -p comment
 # theme = "current" 表示沿用当前主题；也可以写其他主题名
-# logo = themes/logo/ 下的图片文件名，留空 = 不显示
+# logo 写法（留空 = 不显示）：
+#   "./logo/googlegemini.svg"  相对 themes/ 目录（可用 ./ 指向 themes 下任意子目录，如 ./file/new.png）
+#   "googlegemini.svg"         简写，自动去 themes/logo/ 下找
+#   绝对路径 / 相对当前目录的路径（文件存在时优先用）
 # ============================================================
 
 [profiles.deepseek]
 label   = "DeepSeek"
 alias   = ["ds", "dpsk"]
-logo    = "deepseek.svg"
+logo    = "./logo/deepseek.svg"
 theme   = "current"
 accent  = "#4D6BFE"
 tagline = "由 {brand} 生成"
@@ -120,7 +129,7 @@ tagline = "由 {brand} 生成"
 [profiles.chatgpt]
 label   = "ChatGPT"
 alias   = ["gpt", "g"]
-logo    = "openai.svg"
+logo    = "./logo/openai.svg"
 theme   = "current"
 accent  = "#10A37F"
 tagline = "由 {brand} 生成"
@@ -128,7 +137,7 @@ tagline = "由 {brand} 生成"
 [profiles.claude]
 label   = "Claude"
 alias   = ["c"]
-logo    = "claude.svg"
+logo    = "./logo/claude.svg"
 theme   = "current"
 accent  = "#D97757"
 tagline = "由 {brand} 生成"
@@ -136,7 +145,7 @@ tagline = "由 {brand} 生成"
 [profiles.gemini]
 label   = "Gemini"
 alias   = ["gem"]
-logo    = "googlegemini.svg"
+logo    = "./logo/googlegemini.svg"
 theme   = "current"
 accent  = "#4285F4"
 tagline = "由 {brand} 生成"
@@ -410,12 +419,26 @@ def find_browser():
 
 
 def resolve_logo_path(spec):
-    """logo 文件名 → 实际文件；支持 themes/logo/ 下简写"""
+    """logo 规格 → 实际文件
+    支持三种写法：
+      - 绝对路径 / 相对当前工作目录的路径（文件存在时优先）
+      - "./xxx/yyy.png"：相对 themes/ 目录，可引用 themes 下任意子目录
+      - "yyy.png" 简写：自动去 themes/logo/ 下找
+    """
     if not spec:
         return None
+    spec = spec.strip()
     p = Path(spec)
+    if p.is_absolute():
+        return p if p.is_file() else None
+    # 相对当前目录（保持旧行为）
     if p.is_file():
         return p
+    # 相对 themes/ 目录（./logo/x.svg、./file/new.png 等）
+    cand = CONFIG_DIR / "themes" / spec
+    if cand.is_file():
+        return cand
+    # 简写：themes/logo/ 下找
     for cand in (
         CONFIG_DIR / "themes" / "logo" / spec,
         CONFIG_DIR / "themes" / "logo" / (spec + ".svg"),
@@ -654,19 +677,49 @@ def crop_png(png_path, bottom_margin):
     Image.open(png_path).convert("RGB").crop((0, 0, w, bottom)).save(png_path)
 
 
-def build_output_path(cfg, profile, now):
-    """按文件名模板生成输出路径"""
-    tpl = cfg.get("output", {}).get("filename") or "AI回答_{brand}_{date}_{time}.png"
-    raw_dir = os.environ.get("AIIMG_OUT_DIR") or cfg.get("output", {}).get("dir") or "."
+def _name_values(profile, now):
+    """文件名模板占位符取值：{brand} {date} {time} {timestamp} {title}"""
     brand = profile.get("label") or "AI"
-    values = {
+    return {
         "brand": brand,
         "date": now.strftime("%Y-%m-%d"),
         "time": now.strftime("%H%M"),
         "timestamp": now.strftime("%Y%m%d%H%M%S"),
         "title": brand,
     }
-    return Path(raw_dir) / fmt_template(tpl, values)
+
+
+def build_output_path(cfg, profile, now):
+    """按文件名模板生成输出路径"""
+    tpl = cfg.get("output", {}).get("filename") or "AI回答_{brand}_{date}_{time}.png"
+    raw_dir = os.environ.get("AIIMG_OUT_DIR") or cfg.get("output", {}).get("dir") or "."
+    return Path(raw_dir) / fmt_template(tpl, _name_values(profile, now))
+
+
+def save_clipboard_md(cfg, text, profile, now, out_path):
+    """从剪贴板读到内容时，把原始 Markdown 另存一份
+
+    [clipboard] save_md = false 可关闭（默认开启）
+    save_md_dir      保存目录；留空 = 跟着图片走
+    save_md_filename 文件名模板，占位符同 [output] filename；留空 = 沿用图片名只换后缀
+    返回保存路径；未保存返回 None
+    """
+    cb = cfg.get("clipboard", {})
+    if not cb.get("save_md", True):
+        return None
+    raw_dir = (os.environ.get("AIIMG_MD_DIR") or cb.get("save_md_dir") or "").strip()
+    target_dir = Path(raw_dir) if raw_dir else Path(out_path).parent
+    tpl = (cb.get("save_md_filename") or "").strip()
+    if tpl:
+        name = fmt_template(tpl, _name_values(profile, now))
+    else:  # 默认跟着图片名走，只把后缀换成 .md
+        name = Path(out_path).with_suffix(".md").name
+    target = target_dir / name
+    if target.suffix.lower() != ".md":  # 模板忘写后缀时补上
+        target = target.with_suffix(".md")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text.rstrip() + "\n", encoding="utf-8")
+    return target
 
 
 def list_profiles(profiles):
@@ -740,6 +793,7 @@ def main():
 
     # 输入
     base_dir = Path.cwd()
+    from_clipboard = not args.input
     if args.input:
         if args.input == "-":
             text = sys.stdin.read()
@@ -761,6 +815,12 @@ def main():
     width = args.width or cfg["general"]["width"]
     dpr = args.dpr or int(os.environ.get("AIIMG_DPR") or cfg["general"]["dpr"])
     now = datetime.now()
+    out = Path(args.out) if args.out else build_output_path(cfg, profile, now)
+
+    # 剪贴板来源：先把原始 Markdown 存下来（截图失败也不丢内容）
+    md_saved = None
+    if from_clipboard:
+        md_saved = save_clipboard_md(cfg, text, profile, now, out)
 
     content_html = md_to_html(text)
     html_text = build_html(cfg, theme, profile, content_html, now, width, theme_name, base_dir)
@@ -789,13 +849,14 @@ def main():
 
     crop_png(png_tmp, int(theme.get("layout", {}).get("padding_bottom", 56)) * dpr)
 
-    out = Path(args.out) if args.out else build_output_path(cfg, profile, now)
     out.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(png_tmp), str(out))
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
     kb = out.stat().st_size / 1024
     print(f"已生成：{out.resolve()}  ({kb:.0f} KB)")
+    if md_saved:
+        print(f"已保存 Markdown：{md_saved.resolve()}")
     print(f"来源：{src}｜配置组：{key}｜主题：{theme_name}｜宽度：{width}px @{dpr}x")
     return 0
 
