@@ -335,8 +335,28 @@ def _ensure_config():
 
 
 def load_toml(path):
-    with open(path, "rb") as f:
-        return tomllib.load(f)
+    """读 TOML；格式错时给出行号和可读提示，不抛原始 traceback"""
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        msg = str(e)
+        m = re.search(r"at line (\d+), column (\d+)", msg)
+        if not m:
+            sys.exit(f"配置文件格式错误：{path}\n  {msg}")
+        lineno = int(m.group(1))
+        try:
+            src_line = path.read_text(encoding="utf-8").splitlines()[lineno - 1].strip()
+        except Exception:
+            src_line = ""
+        hint = ""
+        if "\\" in src_line:  # 最常见的坑：Windows 路径只写了一个反斜杠
+            hint = "\n  提示：TOML 里的反斜杠要写两个（\\\\），Windows 路径建议直接用正斜杠 /"
+        sys.exit(
+            f"配置文件格式错误：{path}\n"
+            f"  第 {lineno} 行：{src_line}\n"
+            f"  {msg}{hint}"
+        )
 
 
 def load_config():
@@ -659,6 +679,7 @@ def page_bbox(png_path):
     """返回 (宽, 高, 内容包围盒)"""
     from PIL import Image, ImageChops
 
+    Image.MAX_IMAGE_PIXELS = None  # 自己生成的超长图，关掉解压炸弹限制
     im = Image.open(png_path).convert("RGB")
     w, h = im.size
     bg = im.getpixel((w // 2, h - 5))
@@ -670,6 +691,7 @@ def crop_png(png_path, bottom_margin):
     """裁掉截图底部多余空白"""
     from PIL import Image
 
+    Image.MAX_IMAGE_PIXELS = None
     w, h, bbox = page_bbox(png_path)
     if not bbox:
         return
@@ -677,12 +699,15 @@ def crop_png(png_path, bottom_margin):
     Image.open(png_path).convert("RGB").crop((0, 0, w, bottom)).save(png_path)
 
 
-def capture_page(html_path, png_tmp, width, dpr, max_phys=30000):
+def capture_page(html_path, png_tmp, width, dpr, max_phys=None):
     """按内容实际高度截图：内容贴底就加高重截，直到截全或到单张上限
 
-    max_phys 是物理像素高度上限（Chrome 实测 60000 也能出，但图太大手机打不开）
+    1x 物理上限 60000（Chrome 实测可出）；2x 收紧到 30000，
+    否则产出 2000 多万像素宽的巨图，手机打不开
     返回 (宽, 高, 包围盒, 是否已截全)
     """
+    if max_phys is None:
+        max_phys = 30000 if dpr >= 2 else 60000
     limit = max(4000, int(max_phys / dpr))  # 逻辑高度上限
     height = 4000
     w = h = 0
@@ -895,7 +920,7 @@ def main():
 
     if not full:
         print(
-            "警告：内容仍超出单张上限（约 30000px），底部可能被截断；"
+            "警告：内容仍超出单张上限（约 60000px），底部可能被截断；"
             "建议拆成几段分别生成",
             file=sys.stderr,
         )
@@ -914,5 +939,28 @@ def main():
     return 0
 
 
+def _write_error_log():
+    """意外报错时把完整 traceback 落到 ~/.config/aiimg/logs/，方便事后查"""
+    import traceback
+
+    tb = traceback.format_exc()
+    try:
+        log_dir = CONFIG_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / f"error-{datetime.now():%Y%m%d-%H%M%S}.log"
+        log_path.write_text(tb, encoding="utf-8")
+        print(f"出错，完整日志：{log_path}", file=sys.stderr)
+    except Exception:
+        log_path = None
+    print(tb, file=sys.stderr)
+    return log_path
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise  # 主动 sys.exit(提示信息) 不记日志
+    except Exception:
+        _write_error_log()
+        sys.exit(1)
