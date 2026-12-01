@@ -1,0 +1,7 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# aiimg - Markdown / 剪贴板 → 分享图（Termux 端）
+# 业务逻辑在 ~/aiimg/aiimg.py，这里只做转发
+set -eu
+export PATH="/data/data/com.termux/files/usr/bin:$HOME/bin:$PATH"
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+exec /data/data/com.termux/files/usr/bin/python3 "$HOME/aiimg/aiimg.py" "$@"

@@ -38,6 +38,28 @@ Windows 配置目录是 `C:\Users\<你>\.config\aiimg\`。
 > 品牌区、底部的 HTML 结构都写在模板里，程序只做内容替换；没有 logo 时模板里的空值会被 CSS 隐藏。
 > 首次运行（配置不存在）会自动在配置目录生成一份默认配置，直接跑就能出图。
 
+## 安装为命令
+
+### Windows（git bash）
+
+```bash
+mkdir -p ~/bin
+cp packaging/aiimg_gitbash ~/bin/aiimg
+chmod +x ~/bin/aiimg
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.bashrc   # 已有则跳过
+```
+
+### Termux（手机）
+
+```bash
+mkdir -p ~/bin
+cp packaging/aiimg_termux ~/bin/aiimg
+chmod +x ~/bin/aiimg
+echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc    # Termux 默认 zsh
+```
+
+之后两端都直接敲 `aiimg`。
+
 ## 用法
 
 ```bash
