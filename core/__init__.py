@@ -6,6 +6,8 @@
     images.py    纯 PIL 图像运算（无内部依赖）
     config.py    配置目录、默认模板、TOML / 主题加载（无内部依赖）
     profiles.py  配置组合并、按 key/别名查找、列表打印（无内部依赖）
-    ...          其余按 render / assets / shots / webshot / output / cli 继续拆
+    assets.py    浏览器查找、logo 定位、svg / 图片转 data URI
+    render.py    模板占位符、Markdown → HTML、页面组装（依赖 assets / config）
+    ...          其余按 shots / webshot / output / cli 继续拆
 """
 __all__ = []
