@@ -9,6 +9,7 @@
     assets.py    浏览器查找、logo 定位、svg / 图片转 data URI
     render.py    模板占位符、Markdown → HTML、页面组装（依赖 assets / config）
     shots.py     本地 HTML 截图、按高度自适应、超长分段拼接（依赖 assets / images / render）
-    ...          其余按 webshot / output / cli 继续拆
+    webshot.py   网页分享页截图（Playwright + cookie + 分段拼接）
+    ...          其余按 output / cli 继续拆
 """
 __all__ = []
