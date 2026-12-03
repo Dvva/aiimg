@@ -13,6 +13,8 @@
 - 图片：本地图片自动内联（离线可用），网络图片直接加载
 - Mermaid 流程图 / 时序图自动渲染
 - 2x 超采样截图，文字清晰
+- 网页来源：把在线分享页（ChatGPT 等）直接截成干净长图，支持单个链接或链接清单批量
+- 超长内容自动分段截图再拼接，完整且保持清晰度
 - 主题和配置在用户目录，改配置即可换样式
 
 ![示例 - Mermaid](preview/v2_mermaid.png)
@@ -24,6 +26,15 @@
 ```bash
 pip install pillow mistune
 ```
+
+网页来源截图（`--chat-url` / `--chat-file`）额外需要 Playwright：
+
+```bash
+pip install playwright
+playwright install chrome
+```
+
+不用网页来源就不必装 Playwright。
 
 仓库自带 `config.toml` 和 `themes/`（含 logo 和 mermaid），复制到配置目录即可：
 
@@ -60,6 +71,8 @@ echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc    # Termux 默认 zsh
 
 之后两端都直接敲 `aiimg`。
 
+手机端也可以直接 `git clone` 本仓库，在仓库目录里跑 `python aiimg.py`：`core/` 包与 `aiimg.py` 同级，无需额外安装。
+
 ## 用法
 
 ```bash
@@ -71,6 +84,17 @@ aiimg -p cm                 # 评论区（无 logo）
 aiimg -o out.png            # 指定输出
 aiimg --list-profiles       # 列出配置组
 aiimg --list-themes         # 列出主题
+
+# 网页来源：把分享页截成干净长图
+aiimg --chat-url https://chatgpt.com/s/xxxx
+aiimg --chat-file links.txt                 # 一行一个 URL，# 开头为注释
+aiimg --chat-url URL --cookie-file c.txt    # 带 cookie（cred 可导出 Netscape 格式）
+aiimg --chat-url URL --no-source            # 不把来源追加到记录文件
+
+# 批量处理本地 Markdown
+aiimg --dir notes/            # 目录下的 *.md
+aiimg --dir 'notes/*.md'      # 也吃 glob
+aiimg --dir notes/ --recursive --overwrite
 ```
 
 ## 配置
@@ -81,6 +105,10 @@ aiimg --list-themes         # 列出主题
 - `[output]` 输出目录和文件名模板（`{brand}` `{date}` `{time}`）
 - `[fonts]` 中英文字体，可填系统字体名或字体文件路径
 - `[profiles.*]` 配置组：`logo`、`theme`、`accent`、`tagline`、字体覆盖
+- `[web]` 网页来源截图：`width`、`viewport_height`、`overlap`、`browser_channel`、`proxy`、`cookie_file`、`save_source`、`source_file`、`retry`、`retry_delay`
+- `[batch]` 批量模式：`recursive`、`overwrite`
+- `[clipboard]` 剪贴板读取命令，以及是否把内容另存 Markdown
+- `[screenshot]` 单张高度上限、是否分段拼接、分段高度、是否自动降倍率
 
 配置组可以指定 `theme = "current"`（沿用当前主题）或具体主题名，切换品牌时只改 logo / 配色 / 文案。
 
@@ -102,6 +130,22 @@ aiimg --list-themes         # 列出主题
    └─ vendor/
       └─ mermaid.min.js   # 本地 mermaid，离线渲染
 ```
+
+## 源码结构
+
+`aiimg.py` 是 21 行薄壳，实现按职责拆在 `core/`（上层只依赖下层，无循环依赖）：
+
+| 模块 | 职责 |
+|---|---|
+| `core/cli.py` | 参数解析与主流程（网页来源 / 批量 / 单篇三种模式） |
+| `core/render.py` | Markdown → HTML、模板占位符、页面组装 |
+| `core/shots.py` | 本地 HTML 截图、按高度自适应、超长分段拼接 |
+| `core/webshot.py` | 网页分享页截图（Playwright + cookie + 分段拼接） |
+| `core/output.py` | 输出路径、唯一文件名、剪贴板 Markdown 存档 |
+| `core/assets.py` | 浏览器查找、logo / 图片转 data URI |
+| `core/config.py` | 配置目录与默认模板 |
+| `core/profiles.py` | 配置组合并、按 key/别名查找、列表 |
+| `core/images.py` | 纯 PIL 图像运算（裁白边 / 切点 / 拼接） |
 
 ## 自定义主题
 
