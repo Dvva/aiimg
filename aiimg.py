@@ -125,6 +125,29 @@ overwrite = false
 # 是否递归子目录
 recursive = false
 
+# 网页截图（--chat-url / --chat-file）
+[web]
+# 成图宽度（逻辑像素）
+width = 1080
+# 视口高度：每次滚动截多高，越大分段越少
+viewport_height = 2400
+# 相邻两段的重叠像素，拼接时从重叠区的空白行切开，避免切到文字
+overlap = 300
+# 浏览器 channel：chrome / msedge；留空 = playwright 自带 chromium
+browser_channel = "chrome"
+# 代理；留空不走代理
+proxy = ""
+# cookie 文件（Netscape 格式，可用 cred 导出）；留空 = 不带登录态
+cookie_file = ""
+# 是否把来源链接追加到记录文件
+save_source = true
+# 记录文件；留空 = 输出目录下 sources.txt
+source_file = ""
+# 页面拿到空壳（ChatGPT 限流）时自动重试次数
+retry = 2
+# 每次重试前的等待秒数；太短更容易继续被限流
+retry_delay = 30
+
 # ============================================================
 # 配置组（profile）
 # 切换方式：-p <名字或别名>，例如 -p ds / -p gpt / -p comment
@@ -867,6 +890,382 @@ def render_one(cfg, theme, profile, text, base_dir, out, width, dpr, theme_name,
     return dpr_eff
 
 
+# ============================================================
+# 网页来源：把在线分享页（ChatGPT 等）截成干净长图
+# 走 Playwright（真实浏览器，能带 cookie、能等渲染），与本地 HTML 截图分开
+# ============================================================
+
+CHAT_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+# 隐藏页面外壳：侧栏、顶栏、底部输入框。注入 CSS 让元素不渲染，
+# 截图拿到的就是干净的 HTML 渲染结果，不是事后修图。
+CHAT_HIDE_CSS = """
+html, body { background: #ffffff !important; }
+nav, aside, header { display: none !important; }
+form, #thread-bottom, [data-testid="composer"] { display: none !important; }
+"""
+
+# 按文字内容隐藏的元素（CSS 选不中、又没有稳定 class 的提示条）
+CHAT_HIDE_TEXTS = ["这是共享 ChatGPT 聊天的副本", "举报对话"]
+
+
+def _import_playwright():
+    """延迟导入：只有用 --chat-url / --chat-file 时才要求装 playwright"""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        sys.exit(
+            "网页截图需要 playwright：\n"
+            "  pip install playwright\n"
+            "  playwright install chrome"
+        )
+    return sync_playwright
+
+
+def load_netscape_cookies(path):
+    """Netscape 格式 cookie 文件 → Playwright cookie 列表
+
+    __Host- 前缀要求 domain 不带点、path=/、secure；__Secure- 必须 secure，
+    少一样 Playwright 就整条拒收。
+    """
+    cookies = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.rstrip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) != 7:
+            continue
+        domain, _flag, cpath, secure, exp, name, value = parts
+        c = {
+            "name": name,
+            "value": value,
+            "domain": domain,
+            "path": cpath,
+            "secure": secure.upper() == "TRUE",
+            "httpOnly": False,
+            "sameSite": "Lax",
+        }
+        if exp.isdigit() and int(exp) > 0:
+            c["expires"] = int(exp)
+        if name.startswith("__Host-"):
+            c["domain"] = domain.lstrip(".")
+            c["path"] = "/"
+            c["secure"] = True
+        if name.startswith("__Secure-"):
+            c["secure"] = True
+        cookies.append(c)
+    return cookies
+
+
+def _row_is_bg(px, y, w, bg, tol=6, left_ratio=0.05, right_ratio=0.95):
+    """第 y 行是否整行都是背景色（只看中间 90%，避开截图边线）"""
+    left = int(w * left_ratio)
+    right = int(w * right_ratio)
+    for x in range(left, right, 4):
+        p = px[x, y]
+        if (abs(p[0] - bg[0]) > tol or abs(p[1] - bg[1]) > tol
+                or abs(p[2] - bg[2]) > tol):
+            return False
+    return True
+
+
+def count_content_rows(path, bg=(255, 255, 255), tol=6):
+    """数这张图有多少行「不是纯背景」，用来判断网页是不是空壳。
+
+    限流时 ChatGPT 返回的是「DOM 里有文字、页面却基本空白」的壳，
+    这种图裁完只剩顶部一行提示，行数极少；正常页面动辄几千行。
+    """
+    from PIL import Image
+
+    Image.MAX_IMAGE_PIXELS = None
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        scale = 8
+        im = im.resize((max(1, im.width // scale), max(1, im.height // scale)))
+        px = im.load()
+        w, h = im.size
+        rows = 0
+        for y in range(h):
+            for x in range(0, w, 2):
+                p = px[x, y]
+                if (abs(p[0] - bg[0]) > tol or abs(p[1] - bg[1]) > tol
+                        or abs(p[2] - bg[2]) > tol):
+                    rows += 1
+                    break
+    return rows * scale
+
+
+def _find_blank_top(im, from_y, to_y, bg):
+    """在 [from_y, to_y) 里从上往下找第一整行背景色，用作拼接切点"""
+    px = im.load()
+    w = im.width
+    for y in range(max(0, from_y), min(im.height, to_y)):
+        if _row_is_bg(px, y, w, bg):
+            return y
+    return max(0, from_y)
+
+
+def _find_last_content_row(im, bg):
+    """从下往上找最后一行有内容的行（忽略贴底的孤立页脚小字）"""
+    px = im.load()
+    w, h = im.size
+    y = h - 1
+    while y >= 0:
+        if not _row_is_bg(px, y, w, bg):
+            # 找到一块内容；若它很矮且上方隔了大段空白，当页脚噪声继续往上
+            end = y
+            while y >= 0 and not _row_is_bg(px, y, w, bg):
+                y -= 1
+            height = end - y
+            if height < 60:
+                gap = y
+                while y >= 0 and _row_is_bg(px, y, w, bg):
+                    y -= 1
+                if gap - y > 120:   # 上方隔了大段空白 → 孤立页脚
+                    continue
+            return end
+        y -= 1
+    return h - 1
+
+
+def stitch_chat_parts(parts, overlap_px, bg=(255, 255, 255)):
+    """分段截图拼成一张。
+
+    相邻两段故意留 overlap 重叠；拼接时后一段从重叠区里的第一行空白开始，
+    这样切点落在段落间隙，不会把半行字切掉。
+    """
+    from PIL import Image
+
+    Image.MAX_IMAGE_PIXELS = None
+    ims = [Image.open(p).convert("RGB") for p in parts]
+    crops = []
+    for i, im in enumerate(ims):
+        if i == 0:
+            crops.append(im)
+            continue
+        cut = _find_blank_top(im, 0, min(im.height, overlap_px * 2), bg)
+        crops.append(im.crop((0, cut, im.width, im.height)))
+
+    total_h = sum(c.height for c in crops)
+    canvas = Image.new("RGB", (crops[0].width, total_h), bg)
+    y = 0
+    for c in crops:
+        canvas.paste(c, (0, y))
+        y += c.height
+    return canvas
+
+
+def shot_element(page, selector, path, dpr=1):
+    """截「元素宽度」但要整屏高度，再按元素左边界裁掉两侧留白。
+
+    两个坑：
+    - locator.screenshot() 会 scrollIntoView，把 main 的滚动位置弄乱 → 白图
+    - screenshot(clip=...) 在 device_scale_factor=2 下只截到顶部一条
+    所以：整屏截图 → 用元素矩形换算成物理像素 → 裁左右。
+    """
+    from PIL import Image
+
+    box = page.evaluate(
+        """(sel) => { const el = document.querySelector(sel); if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {x: r.x, y: r.y, width: r.width, height: r.height}; }""",
+        selector,
+    )
+    page.screenshot(path=str(path))
+    if not box:
+        return
+    x = max(0, int(box["x"] * dpr))
+    w = int(box["width"] * dpr)
+    Image.MAX_IMAGE_PIXELS = None
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        if w > 10 and x + w <= im.width:
+            im.crop((x, 0, x + w, im.height)).save(path)
+
+
+def capture_chat_url(url, out_png, cfg, dpr, width, cookie_file=None):
+    """打开网页 → 隐藏外壳 → 分段滚动截图 → 拼接 → 裁白边，写到 out_png
+
+    网页正文通常在 height:100vh 的滚动容器里，靠"加高窗口"永远截不全，
+    只能滚动分段再拼。
+    """
+    from PIL import Image
+
+    sync_playwright = _import_playwright()
+    web = cfg.get("web", {})
+    vh = int(web.get("viewport_height", 2400))
+    overlap = int(web.get("overlap", 300))
+    channel = (web.get("browser_channel", "chrome") or "").strip()
+    proxy = (web.get("proxy") or "").strip()
+    bg = (255, 255, 255)
+
+    tmp = Path(tempfile.mkdtemp(prefix="aiimg-web-"))
+    try:
+        with sync_playwright() as p:
+            launch_kw = {"headless": True,
+                         "args": ["--disable-blink-features=AutomationControlled"]}
+            if channel:
+                launch_kw["channel"] = channel
+            if proxy:
+                launch_kw["proxy"] = {"server": proxy}
+            browser = p.chromium.launch(**launch_kw)
+            ctx = browser.new_context(
+                viewport={"width": width + 100, "height": vh},
+                device_scale_factor=dpr,
+                user_agent=CHAT_UA,
+            )
+            if cookie_file:
+                got = 0
+                for c in load_netscape_cookies(cookie_file):
+                    try:
+                        ctx.add_cookies([c])
+                        got += 1
+                    except Exception:
+                        pass
+                print(f"cookie：{got} 条已注入", file=sys.stderr)
+
+            # 打开页面 → 隐藏外壳 → 按像素检测是否真画出来了
+            # 限流时 ChatGPT 返回的是「DOM 里有文字、整页却空白」的壳，
+            # 只看 innerText 会误判为正常，所以这里截图检测像素。
+            retry = int(web.get("retry", 2))
+            retry_delay = int(web.get("retry_delay", 30))
+            page = None
+            for attempt in range(retry + 1):
+                if page is not None:
+                    page.close()
+                page = ctx.new_page()
+                page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                try:
+                    page.wait_for_selector("main", timeout=60000)
+                except Exception:
+                    raise RuntimeError("页面没有渲染出 main，可能被风控或链接失效")
+                page.wait_for_timeout(8000)
+
+                # 注入 CSS 隐藏外壳 + 限制正文宽度
+                page.add_style_tag(
+                    content=CHAT_HIDE_CSS
+                    + f"main{{margin:0 auto!important;max-width:{width}px!important}}"
+                )
+                # 按文字隐藏提示条（选最小容器，避免连带正文）
+                page.evaluate(
+                    """(texts) => {
+                      for (const t of texts) {
+                        const els = [...document.querySelectorAll('div,p,span')].filter(
+                          e => e.innerText && e.innerText.includes(t) &&
+                               ![...e.children].some(c => c.innerText && c.innerText.includes(t)));
+                        for (const n of els) n.style.display = 'none';
+                      }
+                    }""",
+                    CHAT_HIDE_TEXTS,
+                )
+                page.wait_for_timeout(1500)
+
+                probe = tmp / f"probe{attempt}.png"
+                page.screenshot(path=str(probe))
+                rows = count_content_rows(probe)
+                if rows > 800:   # 正常页面内容行数远大于这个值
+                    break
+                if attempt >= retry:
+                    raise RuntimeError(
+                        f"页面只有 {rows} 行内容（疑似限流），请隔几分钟再试")
+                print(
+                    f"页面内容太少（{rows} 行，疑似限流），{retry_delay}s 后重试 "
+                    f"{attempt + 1}/{retry}",
+                    file=sys.stderr,
+                )
+                time.sleep(retry_delay)
+
+            info = page.evaluate(
+                """() => {
+                  let best = null;
+                  for (const e of document.querySelectorAll('*')) {
+                    const st = getComputedStyle(e);
+                    if (e.scrollHeight > e.clientHeight + 100 &&
+                        (st.overflowY === 'auto' || st.overflowY === 'scroll')) {
+                      if (!best || e.scrollHeight > best.scrollHeight) best = e;
+                    }
+                  }
+                  if (!best) return null;
+                  best.setAttribute('data-scroller', '1');
+                  return {sh: best.scrollHeight, ch: best.clientHeight};
+                }"""
+            )
+
+            parts = []
+            if info:
+                total, ch = info["sh"], info["ch"]
+                step = max(600, ch - overlap)
+                y, idx = 0, 0
+                while True:
+                    page.evaluate(
+                        "(y) => { const s = document.querySelector('[data-scroller]');"
+                        "if (s) s.scrollTop = y; }", y)
+                    page.wait_for_timeout(700)
+                    pth = tmp / f"part{idx}.png"
+                    shot_element(page, "main", pth, dpr)
+                    parts.append(pth)
+                    if y + ch >= total or idx >= 80:
+                        break
+                    y += step
+                    idx += 1
+            else:   # 内容没超出视口，一张就够
+                pth = tmp / "part0.png"
+                shot_element(page, "main", pth, dpr)
+                parts.append(pth)
+
+            browser.close()
+
+        canvas = stitch_chat_parts(parts, overlap * dpr, bg)
+        bottom = _find_last_content_row(canvas, bg) + 24
+        canvas = canvas.crop((0, 0, canvas.width, min(canvas.height, bottom)))
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(out_png)
+        canvas.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def collect_links(target):
+    """读链接清单：一行一个 URL，# 开头注释，空行忽略。
+
+    target 可以是文件，也可以直接是目录（取其中所有 .txt/.md）。
+    """
+    p = Path(target).expanduser()
+    if p.is_dir():
+        files = sorted([f for f in p.rglob("*")
+                        if f.is_file() and f.suffix.lower() in (".txt", ".md")])
+    elif p.is_file():
+        files = [p]
+    else:
+        sys.exit(f"找不到链接清单：{p}")
+
+    urls = []
+    for f in files:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            for tok in line.split():
+                if tok.startswith(("http://", "https://")):
+                    urls.append(tok)
+    return urls
+
+
+def append_source(target, image_name, url, now):
+    """把来源链接追加到记录文件末尾（一行一条，方便溯源）"""
+    line = f"{image_name}\t{url}\t{now:%Y-%m-%d %H:%M}\n"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as f:
+            f.write(line)
+        return True
+    except OSError as e:
+        print(f"警告：来源没写进记录文件（{e}）", file=sys.stderr)
+        return False
+
+
 def collect_md(target, recursive):
     """批量模式收集 Markdown：target 可以是目录，也可以是 *.md 这类 glob"""
     if any(ch in target for ch in "*?["):
@@ -999,6 +1398,27 @@ def main():
     )
     parser.add_argument("--recursive", action="store_true", help="批量时递归子目录")
     parser.add_argument("--overwrite", action="store_true", help="批量时同名图片直接覆盖")
+    parser.add_argument(
+        "--chat-url",
+        action="append",
+        metavar="URL",
+        help="网页来源：把分享页截成干净长图（可重复指定多个）",
+    )
+    parser.add_argument(
+        "--chat-file",
+        metavar="FILE",
+        help="网页来源：链接清单文件（一行一个 URL，# 开头为注释），批量生成",
+    )
+    parser.add_argument(
+        "--cookie-file",
+        metavar="FILE",
+        help="网页来源用的 cookie 文件（Netscape 格式，可用 cred 导出）",
+    )
+    parser.add_argument(
+        "--no-source",
+        action="store_true",
+        help="不要把来源链接追加到记录文件",
+    )
     parser.add_argument("--list-profiles", action="store_true", help="列出配置组")
     parser.add_argument("--list-themes", action="store_true", help="列出主题")
     args = parser.parse_args()
@@ -1035,6 +1455,58 @@ def main():
     width = args.width or cfg["general"]["width"]
     dpr = args.dpr or int(os.environ.get("AIIMG_DPR") or cfg["general"]["dpr"])
     now = datetime.now()
+
+    # 网页来源：--chat-url / --chat-file
+    if args.chat_url or args.chat_file:
+        urls = list(args.chat_url or [])
+        if args.chat_file:
+            urls += collect_links(args.chat_file)
+        if not urls:
+            sys.exit("没有可处理的链接")
+
+        web = cfg.get("web", {})
+        web_width = int(web.get("width", 1080))
+        cookie_file = (args.cookie_file or web.get("cookie_file") or "").strip() or None
+
+        single_name = ""
+        if args.out:
+            op = Path(args.out)
+            if op.suffix.lower() == ".png":
+                out_dir, single_name = op.parent or Path("."), op.name
+            else:
+                out_dir = op
+        else:
+            out_dir = Path(
+                os.environ.get("AIIMG_OUT_DIR") or cfg.get("output", {}).get("dir") or "."
+            ).expanduser()
+
+        save_source = bool(web.get("save_source", True)) and not args.no_source
+        src_file = Path(web.get("source_file") or "sources.txt").expanduser()
+        if not src_file.is_absolute():
+            src_file = out_dir / src_file
+
+        print(f"网页截图：{len(urls)} 个链接 → {out_dir}")
+        ok = fail = 0
+        for i, url in enumerate(urls, 1):
+            if single_name and len(urls) == 1:
+                name = single_name
+            else:
+                name = f"chat_{now:%Y%m%d}_{i:02d}.png"
+            target = out_dir / name
+            try:
+                capture_chat_url(url, target, cfg, dpr, web_width, cookie_file)
+                kb = target.stat().st_size / 1024
+                ok += 1
+                print(f"[{i}/{len(urls)}] {url} → {target.name} ({kb:.0f} KB)")
+                if save_source:
+                    append_source(src_file, target.name, url, now)
+            except Exception as e:
+                fail += 1
+                print(f"[{i}/{len(urls)}] 失败：{url}：{e}", file=sys.stderr)
+        if save_source and ok:
+            print(f"来源记录：{src_file.resolve()}")
+        print(f"完成：成功 {ok}，失败 {fail}")
+        return 0 if fail == 0 else 1
 
     # 批量模式：--dir 目录或 glob
     if args.batch_dir:
