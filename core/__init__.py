@@ -8,6 +8,7 @@
     profiles.py  配置组合并、按 key/别名查找、列表打印（无内部依赖）
     assets.py    浏览器查找、logo 定位、svg / 图片转 data URI
     render.py    模板占位符、Markdown → HTML、页面组装（依赖 assets / config）
-    ...          其余按 shots / webshot / output / cli 继续拆
+    shots.py     本地 HTML 截图、按高度自适应、超长分段拼接（依赖 assets / images / render）
+    ...          其余按 webshot / output / cli 继续拆
 """
 __all__ = []
