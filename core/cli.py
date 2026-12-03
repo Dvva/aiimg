@@ -14,6 +14,7 @@ from core.config import CONFIG_DIR, _ensure_config, list_themes, load_config, lo
 from core.output import _unique_path, build_output_path, collect_md, save_clipboard_md
 from core.profiles import find_profile, get_profiles, list_profiles
 from core.shots import render_one
+from core.brandbar import add_brand_bars
 from core.webshot import append_source, capture_chat_url, collect_links
 
 
@@ -176,6 +177,8 @@ def main():
             target = out_dir / name
             try:
                 capture_chat_url(url, target, cfg, dpr, web_width, cookie_file)
+                if web.get("apply_brand", True):
+                    add_brand_bars(target, cfg, theme, profile, url, now, web_width, dpr)
                 kb = target.stat().st_size / 1024
                 ok += 1
                 print(f"[{i}/{len(urls)}] {url} → {target.name} ({kb:.0f} KB)")
