@@ -4,7 +4,8 @@
 拆分原则：每个模块只依赖比自己更底层的模块，不出现循环依赖。
 
     images.py    纯 PIL 图像运算（无内部依赖）
-    config.py    配置 / 主题加载
-    ...
+    config.py    配置目录、默认模板、TOML / 主题加载（无内部依赖）
+    profiles.py  配置组合并、按 key/别名查找、列表打印（无内部依赖）
+    ...          其余按 render / assets / shots / webshot / output / cli 继续拆
 """
 __all__ = []
