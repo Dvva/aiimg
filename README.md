@@ -141,11 +141,17 @@ aiimg --dir notes/ --recursive --overwrite
 | `core/render.py` | Markdown → HTML、模板占位符、页面组装 |
 | `core/shots.py` | 本地 HTML 截图、按高度自适应、超长分段拼接 |
 | `core/webshot.py` | 网页分享页截图（Playwright + cookie + 分段拼接） |
+| `core/brandbar.py` | 网页长图叠品牌条（顶部 logo/品牌名、底部时间） |
 | `core/output.py` | 输出路径、唯一文件名、剪贴板 Markdown 存档 |
 | `core/assets.py` | 浏览器查找、logo / 图片转 data URI |
 | `core/config.py` | 配置目录与默认模板 |
 | `core/profiles.py` | 配置组合并、按 key/别名查找、列表 |
 | `core/images.py` | 纯 PIL 图像运算（裁白边 / 切点 / 拼接） |
+
+详细文档：
+
+- [设计文档](docs/设计.md)：分层与依赖方向、三种模式的数据流、关键决策、已知限制
+- [模块文档](docs/modules/)：每个模块的职责、接口、调用方与坑
 
 ## 自定义主题
 
