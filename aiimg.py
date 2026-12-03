@@ -108,6 +108,23 @@ save_md_dir = ""
 # .md 文件名模板，占位符同 [output] filename；留空 = 沿用图片文件名，只把后缀换成 .md
 save_md_filename = ""
 
+[screenshot]
+# 单张截图高度上限（物理像素）；超过就按下面两种策略之一处理
+max_height = 30000
+# 超长内容是否分段截图再拼接成一张（保持 2x 清晰度）
+stitch = true
+# 分段拼接时每段的高度（逻辑 px，实际物理高度 = 本值 × dpr）
+segment_height = 6000
+# 是否允许「装不下就自动降到 1x」的保底做法（stitch = false 时默认开启）
+auto_lower_dpr = true
+
+# 批量处理（--dir）时的默认行为
+[batch]
+# 同名图片已存在时是否直接覆盖；false = 自动改名为 xxx_2.png
+overwrite = false
+# 是否递归子目录
+recursive = false
+
 # ============================================================
 # 配置组（profile）
 # 切换方式：-p <名字或别名>，例如 -p ds / -p gpt / -p comment
@@ -675,16 +692,31 @@ def screenshot(html_path, out_png, width, dpr, height):
     raise RuntimeError(f"浏览器截图失败（{browser}）：{last_err}")
 
 
-def page_bbox(png_path):
-    """返回 (宽, 高, 内容包围盒)"""
+def page_bbox(png_path, bg=None):
+    """返回 (宽, 高, 内容包围盒)；bg 不传则取最后一行像素当背景色"""
     from PIL import Image, ImageChops
 
     Image.MAX_IMAGE_PIXELS = None  # 自己生成的超长图，关掉解压炸弹限制
     im = Image.open(png_path).convert("RGB")
     w, h = im.size
-    bg = im.getpixel((w // 2, h - 5))
+    if bg is None:
+        bg = im.getpixel((w // 2, h - 5))
     diff = ImageChops.difference(im, Image.new("RGB", im.size, bg))
     return w, h, diff.getbbox()
+
+
+def _row_blank(im, y, bg):
+    """判断第 y 行是否整行都是背景色"""
+    w = im.width
+    return im.crop((0, y, w, y + 1)).tobytes() == bytes(bg) * w
+
+
+def find_cut_row(im, bg, start_y, min_y):
+    """从 start_y 往上找第一行纯背景，当分段切点用，避免把文字行切成两半"""
+    for y in range(start_y, min_y, -1):
+        if _row_blank(im, y, bg):
+            return y
+    return start_y
 
 
 def crop_png(png_path, bottom_margin):
@@ -697,6 +729,70 @@ def crop_png(png_path, bottom_margin):
         return
     bottom = min(h, bbox[3] + bottom_margin)
     Image.open(png_path).convert("RGB").crop((0, 0, w, bottom)).save(png_path)
+
+
+def stitch_segments(html_text, tmp_dir, width, dpr, seg_h, page_bg, bottom_margin):
+    """超长内容分段截图后纵向拼接成一张，保持原倍率清晰度
+
+    每段切点从底部往上找最近的空白行，避免把一行文字切成两半
+    返回 (拼接后的 png 路径, 总高物理像素)
+    """
+    from PIL import Image, ImageColor
+
+    Image.MAX_IMAGE_PIXELS = None
+    bg = ImageColor.getrgb(page_bg) if isinstance(page_bg, str) else page_bg
+    seg_logic = max(1000, int(seg_h))
+    offset = 0.0
+    parts = []
+    i = 0
+    while i < 80:
+        injected = html_text.replace(
+            "</head>",
+            f"<style>body{{margin-top:-{int(offset)}px;background:{page_bg};"
+            f"margin-bottom:0}}</style></head>",
+        )
+        seg_html = tmp_dir / f"seg{i}.html"
+        seg_png = tmp_dir / f"seg{i}.png"
+        seg_html.write_text(injected, encoding="utf-8")
+        screenshot(seg_html, seg_png, width, dpr, seg_logic)
+
+        w, h, bbox = page_bbox(seg_png, bg)
+        if not bbox:  # 整段空白，说明内容已经截完
+            seg_png.unlink(missing_ok=True)
+            break
+        with Image.open(seg_png) as im:
+            im = im.convert("RGB")
+            last = bbox[3] < h - 50  # 底部还有空白 = 最后一段
+            if last:
+                cut = min(h, bbox[3] + bottom_margin)
+            else:
+                cut = find_cut_row(im, bg, h - 1, max(0, h - 1200))
+                if cut <= 200:  # 找不到合适切点就不动了，硬切
+                    cut = h
+            im.crop((0, 0, w, cut)).save(seg_png)
+        parts.append(seg_png)
+        if last or cut >= h:
+            break
+        offset += cut / dpr
+        i += 1
+
+    if not parts:
+        raise RuntimeError("分段截图失败：没有截到任何内容")
+
+    total = 0
+    for p in parts:
+        with Image.open(p) as im:
+            total += im.height
+    canvas = Image.new("RGB", (int(width * dpr), total), bg)
+    y = 0
+    for p in parts:
+        with Image.open(p) as im:
+            canvas.paste(im, (0, y))
+            y += im.height
+    stitched = tmp_dir / "stitched.png"
+    canvas.save(stitched)
+    canvas.close()
+    return stitched, total
 
 
 def capture_page(html_path, png_tmp, width, dpr, max_phys=None):
@@ -721,6 +817,68 @@ def capture_page(html_path, png_tmp, width, dpr, max_phys=None):
             return w, h, bbox, False
         height = min(limit, int(height * 1.6))
     return w, h, bbox, False
+
+
+def render_one(cfg, theme, profile, text, base_dir, out, width, dpr, theme_name, now):
+    """把一段 Markdown 渲染成 PNG 写到 out，返回实际使用的倍率"""
+    content_html = md_to_html(text)
+    html_text = build_html(cfg, theme, profile, content_html, now, width, theme_name, base_dir)
+
+    sc = cfg.get("screenshot", {})
+    max_phys = int(sc.get("max_height", 30000))
+    stitch = bool(sc.get("stitch", True))
+    seg_h = int(sc.get("segment_height", 6000))
+    auto_lower = bool(sc.get("auto_lower_dpr", True))
+    page_bg = theme.get("layout", {}).get("bg", "#FFFFFF")
+    pad_bottom = int(theme.get("layout", {}).get("padding_bottom", 56))
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="aiimg-"))
+    try:
+        html_path = tmp_dir / "page.html"
+        html_path.write_text(html_text, encoding="utf-8")
+        png_tmp = tmp_dir / "out.png"
+
+        dpr_eff = dpr
+        while True:
+            w, h, bbox, full = capture_page(html_path, png_tmp, width, dpr_eff, max_phys)
+            if full:
+                crop_png(png_tmp, pad_bottom * dpr_eff)
+                break
+            if stitch:  # 分段截图再拼接，保持清晰度
+                print("内容超长，改为分段截图后拼接（保持原倍率）", file=sys.stderr)
+                png_tmp, _ = stitch_segments(
+                    html_text, tmp_dir, width, dpr_eff, seg_h, page_bg, pad_bottom * dpr_eff
+                )
+                break
+            if not auto_lower or dpr_eff <= 1:
+                print(
+                    "警告：内容超出单张上限，底部可能被截断；建议拆成几段分别生成",
+                    file=sys.stderr,
+                )
+                crop_png(png_tmp, pad_bottom * dpr_eff)
+                break
+            dpr_eff = 1 if dpr_eff <= 3 else dpr_eff - 2
+            print(f"内容极长，已自动降到 {dpr_eff}x 以保证完整出图", file=sys.stderr)
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(png_tmp), str(out))
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return dpr_eff
+
+
+def collect_md(target, recursive):
+    """批量模式收集 Markdown：target 可以是目录，也可以是 *.md 这类 glob"""
+    if any(ch in target for ch in "*?["):
+        files = sorted(Path().glob(target))
+    else:
+        p = Path(target)
+        if p.is_file():  # 单个文件也允许
+            return [p] if p.suffix.lower() == ".md" else []
+        if not p.is_dir():
+            sys.exit(f"找不到目录：{p}")
+        files = sorted(p.rglob("*.md") if recursive else p.glob("*.md"))
+    return [f for f in files if f.is_file() and f.suffix.lower() == ".md"]
 
 
 def _name_values(profile, now):
@@ -834,6 +992,13 @@ def main():
     )
     parser.add_argument("--width", type=int, help="页面逻辑宽度（默认 1080）")
     parser.add_argument("--dpr", type=int, help="截图倍率 1-3（默认 2）")
+    parser.add_argument(
+        "--dir",
+        dest="batch_dir",
+        help="批量：目录或 glob（如 *.md），对其中的 Markdown 逐个生成图片",
+    )
+    parser.add_argument("--recursive", action="store_true", help="批量时递归子目录")
+    parser.add_argument("--overwrite", action="store_true", help="批量时同名图片直接覆盖")
     parser.add_argument("--list-profiles", action="store_true", help="列出配置组")
     parser.add_argument("--list-themes", action="store_true", help="列出主题")
     args = parser.parse_args()
@@ -867,6 +1032,49 @@ def main():
         theme_name = profile["theme"]
         theme = load_theme(theme_name)
 
+    width = args.width or cfg["general"]["width"]
+    dpr = args.dpr or int(os.environ.get("AIIMG_DPR") or cfg["general"]["dpr"])
+    now = datetime.now()
+
+    # 批量模式：--dir 目录或 glob
+    if args.batch_dir:
+        batch_cfg = cfg.get("batch", {})
+        recursive = args.recursive or bool(batch_cfg.get("recursive", False))
+        overwrite = args.overwrite or bool(batch_cfg.get("overwrite", False))
+        files = collect_md(args.batch_dir, recursive)
+        if not files:
+            sys.exit(f"没有找到 Markdown：{args.batch_dir}")
+        if args.out:
+            out_dir = Path(args.out)
+            if out_dir.suffix.lower() == ".png":
+                sys.exit("批量模式下 -o 请给输出目录，不要给文件名")
+        else:
+            out_dir = Path(
+                os.environ.get("AIIMG_OUT_DIR") or cfg.get("output", {}).get("dir") or "."
+            ).expanduser()
+        print(f"批量处理 {len(files)} 个文件 → {out_dir}（递归：{'是' if recursive else '否'}）")
+        ok = fail = 0
+        for i, f in enumerate(files, 1):
+            target = out_dir / (f.stem + ".png")
+            if not overwrite:
+                target = _unique_path(target)
+            try:
+                text = f.read_text(encoding="utf-8")
+                if not text.strip():
+                    print(f"[{i}/{len(files)}] 跳过空文件：{f.name}")
+                    continue
+                dpr_used = render_one(
+                    cfg, theme, profile, text, f.parent, target,
+                    width, dpr, theme_name, now,
+                )
+                ok += 1
+                print(f"[{i}/{len(files)}] {f.name} → {target.name} (@{dpr_used}x)")
+            except Exception as e:
+                fail += 1
+                print(f"[{i}/{len(files)}] 失败：{f.name}：{e}", file=sys.stderr)
+        print(f"完成：成功 {ok}，失败 {fail}，输出目录 {out_dir.resolve()}")
+        return 0 if fail == 0 else 1
+
     # 输入
     base_dir = Path.cwd()
     from_clipboard = not args.input
@@ -888,9 +1096,6 @@ def main():
     if not text.strip():
         sys.exit("输入内容为空")
 
-    width = args.width or cfg["general"]["width"]
-    dpr = args.dpr or int(os.environ.get("AIIMG_DPR") or cfg["general"]["dpr"])
-    now = datetime.now()
     out = Path(args.out) if args.out else build_output_path(cfg, profile, now)
 
     # 剪贴板来源：先把原始 Markdown 存下来（截图失败也不丢内容）
@@ -898,38 +1103,9 @@ def main():
     if from_clipboard:
         md_saved = save_clipboard_md(cfg, text, profile, now, out, args.md_name or "")
 
-    content_html = md_to_html(text)
-    html_text = build_html(cfg, theme, profile, content_html, now, width, theme_name, base_dir)
-
-    tmp_dir = Path(tempfile.mkdtemp(prefix="aiimg-"))
-    html_path = tmp_dir / "page.html"
-    html_path.write_text(html_text, encoding="utf-8")
-    png_tmp = tmp_dir / "out.png"
-
-    # 内容太长时自动降倍率，保证一张图完整（清晰度换完整）
-    dpr_eff = dpr
-    full = False
-    w = h = 0
-    bbox = None
-    while True:
-        w, h, bbox, full = capture_page(html_path, png_tmp, width, dpr_eff)
-        if full or dpr_eff <= 1:
-            break
-        dpr_eff = 1 if dpr_eff <= 3 else dpr_eff - 2
-        print(f"内容极长，已自动降到 {dpr_eff}x 以保证完整出图", file=sys.stderr)
-
-    if not full:
-        print(
-            "警告：内容仍超出单张上限（约 60000px），底部可能被截断；"
-            "建议拆成几段分别生成",
-            file=sys.stderr,
-        )
-
-    crop_png(png_tmp, int(theme.get("layout", {}).get("padding_bottom", 56)) * dpr_eff)
-
-    out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(png_tmp), str(out))
-    shutil.rmtree(tmp_dir, ignore_errors=True)
+    dpr_eff = render_one(
+        cfg, theme, profile, text, base_dir, out, width, dpr, theme_name, now
+    )
 
     kb = out.stat().st_size / 1024
     print(f"已生成：{out.resolve()}  ({kb:.0f} KB)")
