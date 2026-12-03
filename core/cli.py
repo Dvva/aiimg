@@ -18,8 +18,31 @@ from core.brandbar import add_brand_bars
 from core.webshot import append_source, capture_chat_url, collect_links
 
 
+def _win_clipboard_text():
+    """Windows 原生读剪贴板文本：ctypes 直接调 Win32，不依赖 tkinter 的窗口环境"""
+    import ctypes
+
+    CF_UNICODETEXT = 13
+    user32 = ctypes.windll.user32
+    if not user32.OpenClipboard(None):
+        return ""
+    try:
+        h = user32.GetClipboardData(CF_UNICODETEXT)
+        if not h:
+            return ""
+        p = ctypes.windll.kernel32.GlobalLock(h)
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            ctypes.windll.kernel32.GlobalUnlock(h)
+    except Exception:
+        return ""
+    finally:
+        user32.CloseClipboard()
+
+
 def read_clipboard(cfg):
-    """读剪贴板：配置命令 > Termux API > tkinter"""
+    """读剪贴板：配置命令 > Termux API > Windows 原生 > tkinter"""
     cmd = (cfg.get("clipboard", {}).get("command") or "").strip()
     if cmd:
         out = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=30)
@@ -31,6 +54,11 @@ def read_clipboard(cfg):
         out = subprocess.run(["termux-clipboard-get"], capture_output=True, text=True, timeout=15)
         if out.returncode == 0:
             return out.stdout
+
+    if sys.platform == "win32":
+        txt = _win_clipboard_text()
+        if txt:
+            return txt
 
     try:
         import tkinter
@@ -44,7 +72,11 @@ def read_clipboard(cfg):
     except Exception:
         pass
 
-    sys.exit("无法读取剪贴板：请安装 Termux:API，或把内容保存成文件再传入")
+    sys.exit(
+        "无法读取剪贴板：剪贴板里可能不是文本（图片 / 文件），或 tkinter 不可用。\n"
+        "  把内容存成文件再传入：aiimg 内容.md\n"
+        "  手机端可装 termux-api 支持剪贴板"
+    )
 
 
 def main():
