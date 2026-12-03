@@ -35,11 +35,15 @@ def _bar_html(cfg, theme, profile, kind, url, now, bg):
         justify = "flex-start"
     else:
         height, fs = BOTTOM_H, 24
-        u = html.escape(url)
-        if len(u) > 70:
-            u = u[:67] + "…"
-        body = (f'<span class="l">{html.escape(now.strftime("%Y-%m-%d %H:%M"))}</span>'
-                f'<span class="r">{u}</span>')
+        left = html.escape(now.strftime("%Y-%m-%d %H:%M"))
+        show_url = bool(cfg.get("web", {}).get("brand_url", False))
+        if show_url:
+            u = html.escape(url)
+            if len(u) > 70:
+                u = u[:67] + "…"
+            body = f'<span class="l">{left}</span><span class="r">{u}</span>'
+        else:
+            body = f'<span class="l">{left}</span>'
         cls = "bar bottom"
         justify = "space-between"
 
