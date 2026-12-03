@@ -220,30 +220,38 @@ def capture_chat_url(url, out_png, cfg, dpr, width, cookie_file=None):
             )
 
             parts = []
+            offs = []   # 每段对应的页面滚动位置（物理像素），拼接时按真实重叠裁
             if info:
                 total, ch = info["sh"], info["ch"]
                 step = max(600, ch - overlap)
+                max_y = max(0, total - ch)   # 滚动容器能到的最大 scrollTop
                 y, idx = 0, 0
+                last_scroll = -1
                 while True:
-                    page.evaluate(
+                    actual = page.evaluate(
                         "(y) => { const s = document.querySelector('[data-scroller]');"
-                        "if (s) s.scrollTop = y; }", y)
+                        "if (!s) return -1; s.scrollTop = y; return s.scrollTop; }", y)
                     page.wait_for_timeout(700)
+                    if idx and actual == last_scroll:
+                        break   # 滚不动了（已到底），再截就是同一屏重复
+                    last_scroll = actual
+                    offs.append(max(0, int(actual * dpr)))
                     pth = tmp / f"part{idx}.png"
                     shot_element(page, "main", pth, dpr)
                     parts.append(pth)
-                    if y + ch >= total or idx >= 80:
+                    if idx >= 80 or y >= max_y:
                         break
-                    y += step
+                    y = min(y + step, max_y)
                     idx += 1
             else:   # 内容没超出视口，一张就够
                 pth = tmp / "part0.png"
                 shot_element(page, "main", pth, dpr)
                 parts.append(pth)
+                offs.append(0)
 
             browser.close()
 
-        canvas = stitch_parts(parts, overlap * dpr, bg)
+        canvas = stitch_parts(parts, overlap * dpr, bg, offsets=offs)
         canvas = trim_bottom(canvas, bg)
         out_png.parent.mkdir(parents=True, exist_ok=True)
         canvas.save(out_png)

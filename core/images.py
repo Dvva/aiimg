@@ -125,22 +125,45 @@ def count_content_rows(path, bg=(255, 255, 255), tol=6):
     return rows * scale
 
 
-def stitch_parts(parts, overlap_px, bg=(255, 255, 255)):
+def _find_blank_bottom(im, from_y, to_y, bg):
+    """在 [to_y, from_y] 里从下往上找第一整行背景色（按真实重叠量裁剪时用）"""
+    px = im.load()
+    w = im.width
+    y = min(from_y, im.height - 1)
+    while y > max(0, to_y):
+        if _row_is_bg(px, y, w, bg):
+            return y
+        y -= 1
+    return max(0, to_y)
+
+
+def stitch_parts(parts, overlap_px, bg=(255, 255, 255), offsets=None):
     """把多张分段截图纵向拼成一张。
 
     相邻两段故意留 overlap 重叠；拼接时后一段从重叠区里的第一行空白开始，
     这样切点落在段落间隙，不会把半行字切掉。
+
+    offsets 给出每段对应的页面滚动位置（物理像素）时按**真实重叠量**裁剪：
+    最后一段滚到底会被浏览器夹住，与上一段重叠远大于 overlap，只按固定
+    overlap 裁就会把同一屏内容重复拼进去。
     """
     from PIL import Image
 
     Image.MAX_IMAGE_PIXELS = None
     ims = [Image.open(p).convert("RGB") for p in parts]
+    use_offsets = bool(offsets) and len(offsets) == len(ims)
     crops = []
     for i, im in enumerate(ims):
         if i == 0:
             crops.append(im)
             continue
-        cut = _find_blank_top(im, 0, min(im.height, overlap_px * 2), bg)
+        if use_offsets:
+            # 上一段可见底部 与 本段顶部 的重叠高度（物理像素）
+            real = offsets[i - 1] + ims[i - 1].height - offsets[i]
+            real = max(0, min(real, im.height))
+            cut = _find_blank_bottom(im, real, max(0, real - 600), bg) if real > 0 else 0
+        else:
+            cut = _find_blank_top(im, 0, min(im.height, overlap_px * 2), bg)
         crops.append(im.crop((0, cut, im.width, im.height)))
 
     total_h = sum(c.height for c in crops)
