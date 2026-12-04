@@ -73,6 +73,13 @@ echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc    # Termux 默认 zsh
 
 手机端也可以直接 `git clone` 本仓库，在仓库目录里跑 `python aiimg.py`：`core/` 包与 `aiimg.py` 同级，无需额外安装。
 
+网页来源（`--chat-url`）在手机端不依赖 Playwright：Termux 上 Playwright 官方不支持 Android，
+`[web].backend = "auto"` 会自动改用系统 Chromium 的 DevTools 协议截图，先装浏览器即可：
+
+```bash
+pkg install chromium
+```
+
 ## 用法
 
 ```bash
@@ -105,7 +112,7 @@ aiimg --dir notes/ --recursive --overwrite
 - `[output]` 输出目录和文件名模板（`{brand}` `{date}` `{time}`）
 - `[fonts]` 中英文字体，可填系统字体名或字体文件路径
 - `[profiles.*]` 配置组：`logo`、`theme`、`accent`、`tagline`、字体覆盖
-- `[web]` 网页来源截图：`width`、`viewport_height`、`overlap`、`browser_channel`、`proxy`、`cookie_file`、`save_source`、`source_file`、`retry`、`retry_delay`
+- `[web]` 网页来源截图：`width`、`viewport_height`、`overlap`、`browser_channel`、`backend`、`cdp_browser`、`proxy`、`cookie_file`、`save_source`、`source_file`、`retry`、`retry_delay`
 - `[batch]` 批量模式：`recursive`、`overwrite`
 - `[clipboard]` 剪贴板读取命令，以及是否把内容另存 Markdown
 - `[screenshot]` 单张高度上限、是否分段拼接、分段高度、是否自动降倍率

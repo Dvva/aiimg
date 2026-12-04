@@ -90,6 +90,12 @@ viewport_height = 2400
 overlap = 300
 # 浏览器 channel：chrome / msedge；留空 = playwright 自带 chromium
 browser_channel = "chrome"
+# 网页截图后端：auto = Termux 自动用系统 Chromium，其他平台用 Playwright
+#   playwright = 强制 Playwright；cdp = 强制走 Chromium DevTools 协议
+# Termux/Android 上 Playwright 官方不支持，auto 会自动切到 cdp
+backend = "auto"
+# CDP 后端用的 Chromium 路径；留空 = 自动查找（Termux 下一般是 chromium-browser）
+cdp_browser = ""
 # 代理；留空不走代理
 proxy = ""
 # cookie 文件（Netscape 格式，可用 cred 导出）；留空 = 不带登录态

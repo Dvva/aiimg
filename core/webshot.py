@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -45,6 +46,26 @@ def _import_playwright():
             "  playwright install chrome"
         )
     return sync_playwright
+
+
+def _is_termux():
+    """Termux（Android）上 Playwright 的 node driver 报 Unsupported platform: android。"""
+    return "com.termux" in os.environ.get("PREFIX", "") or Path(
+        "/data/data/com.termux"
+    ).is_dir()
+
+
+def _use_cdp(web):
+    """选择截图后端：[web].backend = auto / playwright / cdp。
+
+    auto：Termux 走 CDP（系统 Chromium），其他平台走 Playwright。
+    """
+    backend = (web.get("backend") or "auto").strip().lower()
+    if backend == "cdp":
+        return True
+    if backend == "playwright":
+        return False
+    return _is_termux()
 
 
 def load_netscape_cookies(path):
@@ -119,8 +140,14 @@ def capture_chat_url(url, out_png, cfg, dpr, width, cookie_file=None):
     """
     from PIL import Image
 
-    sync_playwright = _import_playwright()
     web = cfg.get("web", {})
+    if _use_cdp(web):
+        # Termux 等 Playwright 不可用的平台：用系统 Chromium 走 CDP
+        from core.cdp import capture_chat_url as cdp_capture
+
+        return cdp_capture(url, out_png, cfg, dpr, width, cookie_file)
+
+    sync_playwright = _import_playwright()
     vh = int(web.get("viewport_height", 2400))
     overlap = int(web.get("overlap", 300))
     channel = (web.get("browser_channel", "chrome") or "").strip()
