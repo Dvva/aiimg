@@ -14,6 +14,7 @@
 - Mermaid 流程图 / 时序图自动渲染
 - 2x 超采样截图，文字清晰
 - 网页来源：把在线分享页（ChatGPT 等）直接截成干净长图，支持单个链接或链接清单批量
+- 手机（Termux）可用：网页截图自动改用系统 Chromium，不依赖 Playwright
 - 超长内容自动分段截图再拼接，完整且保持清晰度
 - 主题和配置在用户目录，改配置即可换样式
 
@@ -21,20 +22,20 @@
 
 ## 安装
 
-需要 Python 3.11+、Google Chrome 或 Microsoft Edge。
+需要 Python 3.11+、Google Chrome 或 Microsoft Edge。手机（Termux）用 Python + Chromium，见「手机（Termux）」一节。
 
 ```bash
 pip install pillow mistune
 ```
 
-网页来源截图（`--chat-url` / `--chat-file`）额外需要 Playwright：
+电脑端网页来源截图（`--chat-url` / `--chat-file`）额外需要 Playwright：
 
 ```bash
 pip install playwright
 playwright install chrome
 ```
 
-不用网页来源就不必装 Playwright。
+不用网页来源就不必装 Playwright；手机端不需要 Playwright（自动走系统 Chromium）。
 
 仓库自带 `config.toml` 和 `themes/`（含 logo 和 mermaid），复制到配置目录即可：
 
@@ -69,16 +70,56 @@ chmod +x ~/bin/aiimg
 echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc    # Termux 默认 zsh
 ```
 
-之后两端都直接敲 `aiimg`。
+之后两端都直接敲 `aiimg`。手机端完整依赖和注意事项见下一节。
 
-手机端也可以直接 `git clone` 本仓库，在仓库目录里跑 `python aiimg.py`：`core/` 包与 `aiimg.py` 同级，无需额外安装。
+## 手机（Termux）
 
-网页来源（`--chat-url`）在手机端不依赖 Playwright：Termux 上 Playwright 官方不支持 Android，
-`[web].backend = "auto"` 会自动改用系统 Chromium 的 DevTools 协议截图，先装浏览器即可：
+和电脑端是同一份代码，差异只在依赖和少量环境配置。
+
+### 1. 环境
+
+```bash
+pkg update
+pkg install python          # 3.11+
+pip install pillow mistune  # 渲染 + 图像处理
+termux-setup-storage        # 允许写入 ~/storage（Download / 相册）
+```
+
+也可以在仓库目录直接 `python aiimg.py`：`core/` 与 `aiimg.py` 同级，无需额外安装。
+
+### 2. 剪贴板（可选）
+
+`aiimg` 不带参数时读剪贴板，手机端靠 Termux:API：
+
+```bash
+pkg install termux-api
+# 再装 Termux:API App（F-Droid / GitHub Releases）
+```
+
+没装也能用，改成传文件或 `-`（stdin）即可。
+
+### 3. 网页来源（可选）
+
+Playwright 官方不支持 Android（node driver 直接报 `Unsupported platform: android`），
+所以手机端自动走系统 Chromium 的 DevTools 协议截图：
 
 ```bash
 pkg install chromium
 ```
+
+`[web].backend = "auto"` 会自动判定平台：Termux 用 CDP，电脑仍用 Playwright。
+想强制指定就改 `backend`（`playwright` / `cdp`）。
+
+### 4. 手机上要注意
+
+| 事项 | 说明 |
+|---|---|
+| 输出目录 | 默认 `~/storage/downloads/aiimg`，在 `[output].dir` 改 |
+| Markdown 存档 | `[clipboard].save_md_dir` 可单独指向别的目录（如 `aiimg_line`） |
+| 长图 | 已验证 2x 下 1840×14668；3 万像素以上相册打开会慢 |
+| Termux 被回收 | 长任务先 `termux-wake-lock`，结束后 `termux-wake-unlock` |
+| 字体 | 截图用的是 Chromium 的字体，不依赖 Termux 终端字体 |
+| sshd 断开 | `Connection refused` 说明 Termux 进程被系统回收，手机上重开 Termux 跑 `sshd` |
 
 ## 用法
 
@@ -147,7 +188,8 @@ aiimg --dir notes/ --recursive --overwrite
 | `core/cli.py` | 参数解析与主流程（网页来源 / 批量 / 单篇三种模式） |
 | `core/render.py` | Markdown → HTML、模板占位符、页面组装 |
 | `core/shots.py` | 本地 HTML 截图、按高度自适应、超长分段拼接 |
-| `core/webshot.py` | 网页分享页截图（Playwright + cookie + 分段拼接） |
+| `core/webshot.py` | 网页分享页截图（后端选择 + Playwright 路径 + cookie + 分段拼接） |
+| `core/cdp.py` | 网页截图 CDP 后端：系统 Chromium + DevTools 协议（Termux/Android 用） |
 | `core/brandbar.py` | 网页长图叠品牌条（顶部 logo/品牌名、底部时间） |
 | `core/output.py` | 输出路径、唯一文件名、剪贴板 Markdown 存档 |
 | `core/assets.py` | 浏览器查找、logo / 图片转 data URI |
